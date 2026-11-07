@@ -58,6 +58,6 @@ ApplicationMenu.setApplicationMenu([
 new BrowserWindow({
   title: "Name the Artist",
   url: host.hostUrl,
-  frame: { x: 110, y: 70, width: 1160, height: 820 },
+  frame: { x: 110, y: 70, width: 1160, height: 660 },
   renderer: "native",
 });

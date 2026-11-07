@@ -10,14 +10,7 @@ import {
 import { QRCodeSVG } from "qrcode.react";
 import { play } from "cuelume";
 import { useRoom } from "../client";
-import {
-  AppBar,
-  Notice,
-  OptionField,
-  RoundPanel,
-  Sleeve,
-  Standings,
-} from "../game-ui";
+import { Notice, OptionField, RoundPanel, Sleeve, Standings } from "../game-ui";
 import { Badge } from "../fluid/ui/badge";
 import { Button } from "../fluid/ui/button";
 import { Input } from "../fluid/ui/input";
@@ -94,7 +87,7 @@ export default function Host() {
   const [layout, setLayout] = useState("collection");
   const [roundLimit, setRoundLimit] = useState(5);
   const [address, setAddress] = useState("");
-  const [sound, setSound] = useState(false);
+  const [sound, setSound] = useState(true);
   const [confirmReset, setConfirmReset] = useState(false);
   const audio = useRef<HTMLAudioElement>(null);
   const libraryTitle = useRef<HTMLHeadingElement>(null);
@@ -121,7 +114,7 @@ export default function Host() {
       history.replaceState(null, "", location.pathname);
     }
     setToken(host);
-    setSound(localStorage.getItem("nta-sound") === "on");
+    setSound(localStorage.getItem("nta-sound") !== "off");
   }, []);
 
   async function api<T = unknown>(path: string, body?: unknown): Promise<T> {
@@ -260,20 +253,13 @@ export default function Host() {
 
   return (
     <main className="host-app">
-      <AppBar>
-        <Badge color={connected ? "emerald" : "gray"} variant="dot">
-          {connected
-            ? "On this Mac"
-            : token === "" || (error && !info)
-              ? "Offline"
-              : "Connecting"}
-        </Badge>
-      </AppBar>
       <audio ref={audio} preload="auto" />
       <div className="app-frame workspace">
-        {(error || roomError) && (
+        {error || roomError ? (
           <Notice status="error">{error || roomError}</Notice>
-        )}
+        ) : info && room && !connected ? (
+          <Notice>Reconnecting to your game…</Notice>
+        ) : null}
         {notice && (
           <Notice key={notice} dismissible>
             {notice}
@@ -301,9 +287,6 @@ export default function Host() {
         ) : !mode ? (
           <div className="workspace-grid workspace-setup">
             <Sleeve>
-              <Badge color="accent" variant="dot">
-                Music quiz
-              </Badge>
               <h1 className="sleeve-title">Name that artist.</h1>
               <p className="sleeve-description">
                 A short clip. One artist to guess. Play with your music library.
@@ -501,7 +484,7 @@ export default function Host() {
               <Card>
                 <CardHeader>
                   <CardTitle role="heading" aria-level={2}>
-                    Game settings
+                    Settings
                   </CardTitle>
                 </CardHeader>
                 <CardContent className="card-stack">
@@ -591,9 +574,6 @@ export default function Host() {
               <div className="card-stack">
                 {room.phase === "lobby" && mode === "solo" ? (
                   <Sleeve>
-                    <Badge color="accent" variant="dot">
-                      Ready to play
-                    </Badge>
                     <h2 className="sleeve-title">Ready to listen?</h2>
                     <p className="sleeve-description">
                       Pick the artist before the timer runs out. Fast, correct

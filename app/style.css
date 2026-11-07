@@ -26,35 +26,32 @@
     padding-inline: clamp(16px, 4vw, 36px);
   }
 
-  .app-bar {
-    background: var(--surface-3);
-    border-bottom: 1px solid var(--border);
+  .app-shell {
+    --controls-gutter: 56px;
+    display: grid;
+    grid-template-rows:
+      minmax(var(--controls-gutter), 1fr)
+      auto
+      minmax(var(--controls-gutter), 1fr);
+    min-height: 100dvh;
   }
-  .bar-inner {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    min-height: 58px;
+  .app-shell:has(.player-app) {
+    grid-template-rows: 0 auto minmax(var(--controls-gutter), 1fr);
   }
-  .wordmark {
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
-    font-size: var(--fs-title);
-    line-height: var(--lh-title);
-    font-variation-settings:
-      "wght" 550,
-      "opsz" 18;
+  .app-shell > main {
+    grid-row: 2;
   }
-  .wordmark svg {
-    flex: none;
+  .app-controls {
+    grid-row: 3;
+    justify-self: end;
+    align-self: end;
+    margin-inline-end: max(16px, env(safe-area-inset-right));
+    margin-block-end: max(8px, env(safe-area-inset-bottom));
   }
 
   .workspace {
     display: grid;
     gap: 16px;
-    padding-block: clamp(20px, 5vw, 46px) 36px;
   }
   .workspace-grid {
     display: grid;
@@ -331,13 +328,10 @@
     border-top: 1px solid var(--border);
   }
 
-  .player-app .app-frame,
   .player-frame {
     width: min(100%, 488px);
-  }
-  .player-frame {
     margin-inline: auto;
-    padding: 16px 16px 32px;
+    padding: 16px;
   }
   .player-score {
     padding-inline: 2px;

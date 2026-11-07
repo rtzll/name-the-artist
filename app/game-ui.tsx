@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { Check, Disc3, Headphones } from "lucide-react";
+import { Check, Headphones } from "lucide-react";
 import { motion } from "motion/react";
 import { spring } from "./fluid/lib/springs";
 import { Badge } from "./fluid/ui/badge";
@@ -23,23 +23,6 @@ import {
 } from "./fluid/ui/table";
 import { ROUND_MS } from "../src/shared/game";
 import type { Room } from "./client";
-import { ThemeToggle } from "./theme";
-
-export function AppBar({ children }: { children?: ReactNode }) {
-  return (
-    <header className="app-bar">
-      <div className="app-frame bar-inner">
-        <div className="wordmark">
-          <Disc3 size={20} aria-hidden /> Name the Artist
-        </div>
-        <div className="flex shrink-0 items-center gap-2">
-          {children}
-          <ThemeToggle />
-        </div>
-      </div>
-    </header>
-  );
-}
 
 export function Sleeve({
   children,

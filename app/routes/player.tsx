@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { ArrowRight } from "lucide-react";
 import { useRoom } from "../client";
-import { AppBar, Notice, RoundPanel, Sleeve, Standings } from "../game-ui";
+import { Notice, RoundPanel, Sleeve, Standings } from "../game-ui";
 import { Badge } from "../fluid/ui/badge";
 import { Button } from "../fluid/ui/button";
 import { Input } from "../fluid/ui/input";
@@ -63,16 +63,6 @@ export default function Player() {
   const me = room?.players.find((player) => player.id === session?.id);
   return (
     <main className="player-app">
-      <AppBar>
-        {session && (
-          <Badge
-            variant="dot"
-            color={closed ? "gray" : connected ? "emerald" : "amber"}
-          >
-            {closed ? "Room closed" : connected ? "Connected" : "Reconnecting"}
-          </Badge>
-        )}
-      </AppBar>
       <div className="player-frame card-stack">
         {(error || roomError) && (
           <Notice status="error">{error || roomError}</Notice>
@@ -91,9 +81,6 @@ export default function Player() {
         ) : !session ? (
           <>
             <Sleeve compact>
-              <Badge color="accent" variant="dot">
-                Wi-Fi game
-              </Badge>
               <h1 className="sleeve-title">Join the room.</h1>
               <p className="sleeve-description">
                 Listen on the host’s speakers. Guess here.
@@ -161,9 +148,6 @@ export default function Player() {
             )}
             {!room || room.phase === "lobby" ? (
               <Sleeve compact>
-                <Badge color="accent" variant="dot">
-                  Listening room
-                </Badge>
                 <h1 className="sleeve-title">
                   {connected ? "You’re in." : "Joining…"}
                 </h1>

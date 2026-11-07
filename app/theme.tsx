@@ -35,6 +35,7 @@ export function ThemeToggle() {
       type="button"
       size="icon"
       variant="ghost"
+      className="min-h-11 min-w-11"
       aria-label="Dark mode"
       aria-pressed={dark}
       title={dark ? "Switch to light mode" : "Switch to dark mode"}

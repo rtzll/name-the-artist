@@ -1,6 +1,6 @@
 import { Links, Meta, Outlet, Scripts } from "react-router";
 import { FluidProvider } from "./fluid/lib/fluid-provider";
-import { restoreTheme } from "./theme";
+import { restoreTheme, ThemeToggle } from "./theme";
 import "./style.css";
 export function Layout({ children }: { children: React.ReactNode }) {
   return (
@@ -21,5 +21,12 @@ export function Layout({ children }: { children: React.ReactNode }) {
   );
 }
 export default function App() {
-  return <Outlet />;
+  return (
+    <div className="app-shell">
+      <Outlet />
+      <div className="app-controls">
+        <ThemeToggle />
+      </div>
+    </div>
+  );
 }
