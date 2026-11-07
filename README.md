@@ -1,71 +1,50 @@
 # Name the Artist
 
-Name the Artist is a music guessing game for Apple Silicon Macs. Play solo or
-host a game for friends on the same Wi-Fi. The Mac plays short clips from your
-music library, and players guess the artist.
+A Mac plays a clip from your library. You name the artist. Friends on the same network can join.
 
-## Run from source
-
-Use an Apple Silicon Mac with Node.js 22.22 or newer and Bun 1.4.4. The first
-desktop build downloads the Electrobun toolchain pinned in
-[hutch.config.ts](hutch.config.ts).
+Apple Silicon, Node.js 22.22 or newer, Bun 1.4.4. The first desktop build downloads the Electrobun version in [hutch.config.ts](hutch.config.ts).
 
 ```sh
 bun install --frozen-lockfile
 bun run dev
 ```
 
-## Play
+## Map
 
-1. Use **Choose folders** to add artist folders or a collection with one
-   folder per artist. An artist folder with tracks at its top level can also
-   contain nested albums. If an artist folder contains only album folders, you
-   can group them under that artist using **Browse tracks** → **Import as one
-   artist**. Add at least two artists.
-2. Pick a round count and choose **Play solo** or **Host on Wi-Fi**.
-3. For a Wi-Fi game, have players join the same trusted local network and scan
-   the QR code. Wait until everyone connects before starting the first round.
-4. Guess within 20 seconds. A correct answer earns 800 points, plus up to 200
-   for answering quickly.
+`src/desktop/index.ts` starts the app. It opens one window onto a Bun server, `src/host/server.ts`. That server holds the track index (`src/host/library.ts`, SQLite), the game (`src/shared/game.ts`, XState, memory only), and a host token. `app/routes/host.tsx` is the window. `app/routes/player.tsx` is `/join`, the page a phone loads. `app/fluid/` is a local copy of Fluid Functionalism.
 
-The Mac keeps the music files and a local SQLite index. Phones receive choices
-and results over the local network. **Remove** in the track list removes the
-index entry and leaves the original file in place.
+The index stores paths. Removing a track deletes the row and leaves the file where it is.
 
-## Development
+Import walks absolute paths and skips names that start with `.`. A folder that already contains audio, or one imported with `asOneArtist`, is a single artist — its own folder name — including nested albums. A folder of folders is one artist per child. A bare file takes the parent folder’s name. Formats: mp3, m4a, flac, wav, ogg, aac, aiff. The title is the filename. A game needs two artists.
 
-```sh
-bun run prepare:desktop
-bun run typecheck
-bun test
-bun run build
-```
+## Round
 
-Run `bun run dev` to hot-reload React and CSS in the desktop window while
-the game host keeps running. A full page refresh reconnects to the
-same game and can interrupt the current clip. Restart the command for
-desktop or game-server changes. Phones use the player UI bundled at startup.
-Vite listens on `127.0.0.1:5173` by default. Set `NTA_HMR_PORT` to change it.
-Run `bun run dev:bundled` to test the desktop app with its bundled UI.
+Lobby, playing, reveal. Clients receive `publicState`. During play that view includes the choices and who has answered, and withholds the correct artist, the title, and the points just earned. Those appear at reveal. The answering socket is told only its own locked option.
 
-With FFmpeg installed, `bun run fixtures` generates synthetic audio under
-`.dev-data/fixture-library`. For browser development, run `bun run build:web`
-and `bun run serve:browser`, then open the host URL printed in the terminal.
-Keep that URL local because it grants access to the development host controls.
+A correct answer scores 800, plus up to 200 for answering early. The window is `ROUND_MS` (20 seconds). The host plays a random slice of that length, then pauses. Solo reveals when the answer lands. A group round runs until the clock ends or the host ends it.
 
-During desktop development, the terminal shows host request and audio failures
-with the operation and failure stage. For browser development, host UI
-diagnostics appear in the browser console.
+`POST /api/prepare` picks the track and the choices — the artist plus up to three others — and returns `{ id, trackId }`. `POST /api/start` enters `playing`.
 
-The desktop host uses port 4317 by default. Set `NTA_PORT` or `NTA_DATA_DIR`
-when running the desktop app to use a different port or library directory.
+Round counts are 5, 10, and 20. Import and remove fail once a mode is set, and while an import is already running. Join stops at 32 players. Reset rotates the invite and closes player sockets.
+
+## Access
+
+`POST /api/join` is open to the room. Other `/api/` routes need the host token, sent as `Authorization: Bearer`, or as `?host=` on `/ws` and `/api/audio`. The token is the `host` value in the window URL hash. `Host` has to be localhost or a local IPv4 address. A mismatched `Origin` is rejected.
+
+Guesses are WebSocket messages, `{ type: "answer" }`, checked against the open round and the socket’s player.
+
+## Working on it
+
+`bun run dev` builds, then serves the window from Vite at `127.0.0.1:5173` and proxies `/api` and `/ws` to the game server. Phones still get the UI bundled at startup. Reloading the window reconnects, and can cut off the clip. Server and desktop changes need a restart. `NTA_HMR_PORT` moves Vite and has to differ from `NTA_PORT`.
+
+`bun run dev:bundled` skips Vite. Also: `bun run typecheck`, `bun test`, `bun run build`, `bun run package`.
+
+`bun run fixtures` needs ffmpeg and writes `.dev-data/fixture-library`. `bun run build:web` then `bun run serve:browser` uses port 4318 and `.dev-data/browser`, and prints `NTA_HOST_URL`. That URL is the host.
+
+The desktop server listens on 4317. `NTA_PORT` and `NTA_DATA_DIR` set the port and the library directory. A dev build logs host failures with the operation and the stage: the terminal for the desktop app, the browser console for `serve:browser`.
 
 ## License
 
-Name the Artist is available under the [MIT License](LICENSE).
+MIT, see [LICENSE](LICENSE).
 
-The interface includes source from the
-[Fluid Functionalism registry](https://github.com/mickadesign/fluid-functionalism/tree/7e6ae290dd8f5a7657ae4a433a42e165bac3ece4).
-The local copies use relative imports, adapt the Card links for React Router,
-and compose the registry theme for the app. Fluid’s
-[MIT license and copyright notice](app/fluid/LICENSE) accompany the source.
+`app/fluid/` is source from the [Fluid Functionalism registry](https://github.com/mickadesign/fluid-functionalism/tree/7e6ae290dd8f5a7657ae4a433a42e165bac3ece4). The local copies use relative imports, adapt the Card links for React Router, and compose the registry theme for the app. Fluid’s [MIT license and copyright notice](app/fluid/LICENSE) accompany the source.
