@@ -46,6 +46,10 @@ With FFmpeg installed, `bun run fixtures` generates synthetic audio under
 and `bun run serve:browser`, then open the host URL printed in the terminal.
 Keep that URL local because it grants access to the development host controls.
 
+During `bun run dev`, host request and audio failures appear in the terminal
+with the operation and failure stage. For browser development, host UI
+diagnostics appear in the browser console.
+
 The desktop host uses port 4317 by default. Set `NTA_PORT` or `NTA_DATA_DIR`
 when running the desktop app to use a different port or library directory.
 

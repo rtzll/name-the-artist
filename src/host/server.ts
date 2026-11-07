@@ -17,6 +17,7 @@ export async function startHost(options: {
   dataDir: string;
   port?: number;
   hostname?: string;
+  diagnostics?: boolean;
   chooseFolder?: () => Promise<string[]>;
 }) {
   await mkdir(options.dataDir, { recursive: true });
@@ -373,6 +374,14 @@ export async function startHost(options: {
       } catch (error) {
         if (error instanceof SyntaxError || error instanceof URIError)
           return fail("Invalid request");
+        if (options.diagnostics) {
+          console.warn("[NTA server]", new Date().toISOString(), {
+            method: req.method,
+            path: url.pathname,
+            errorName: error instanceof Error ? error.name : undefined,
+            code: (error as NodeJS.ErrnoException | null)?.code,
+          });
+        }
         return fail("Request failed", 500);
       }
     },

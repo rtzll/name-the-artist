@@ -10,6 +10,7 @@ import {
 import { QRCodeSVG } from "qrcode.react";
 import { play, setEnabled, unlock } from "cuelume";
 import { useRoom } from "../client";
+import { reportHostFailure, requestHost } from "../host-api";
 import { handleNextRoundKey } from "../next-round-shortcut";
 import { getRoundCue } from "../round-cue";
 import { Notice, OptionField, RoundPanel, Sleeve, Standings } from "../game-ui";
@@ -139,18 +140,8 @@ export default function Host() {
     setEnabled(enabled);
   }, []);
 
-  async function api<T = unknown>(path: string, body?: unknown): Promise<T> {
-    const response = await fetch(`/api/${path}`, {
-      method: body === undefined ? "GET" : "POST",
-      headers: {
-        Authorization: `Bearer ${token}`,
-        "Content-Type": "application/json",
-      },
-      body: body === undefined ? undefined : JSON.stringify(body),
-    });
-    const data = await response.json();
-    if (!response.ok) throw new Error(data.error);
-    return data;
+  function api<T = unknown>(path: string, body?: unknown) {
+    return requestHost<T>(path, token, body);
   }
   async function refresh() {
     const data = await api<LibraryInfo>("host");
@@ -252,6 +243,7 @@ export default function Host() {
     const round = await api<PreparedRound>("prepare", {
       skip: [...skipped.current],
     });
+    let stage = "load";
     try {
       const loaded = waitForMedia(element, "loadeddata");
       element.src = `/api/audio/${round.trackId}?host=${token}`;
@@ -259,13 +251,22 @@ export default function Host() {
       await loaded;
       const latestStart = Math.max(0, element.duration - ROUND_MS / 1000 - 0.5);
       if (Number.isFinite(latestStart) && latestStart > 0.1) {
+        stage = "seek";
         const seek = waitForMedia(element, "seeked");
         element.currentTime = 0.1 + Math.random() * (latestStart - 0.1);
         await seek;
       }
+      stage = "play";
       await element.play();
     } catch (err) {
       element.pause();
+      reportHostFailure("audio", stage, {
+        trackId: round.trackId,
+        errorName: err instanceof Error ? err.name : undefined,
+        mediaError: element.error?.code,
+        readyState: element.readyState,
+        networkState: element.networkState,
+      });
       skipped.current.add(round.trackId);
       const track = info?.tracks.find((entry) => entry.id === round.trackId);
       throw new Error(

@@ -1,7 +1,19 @@
-import { BrowserWindow, Utils, PATHS, ApplicationMenu } from "electrobun/main";
+import {
+  BrowserWindow,
+  Utils,
+  PATHS,
+  ApplicationMenu,
+  Updater,
+} from "electrobun/main";
+import {
+  electrobunEventEmitter,
+  type ElectrobunEvent,
+} from "electrobun/main/events";
 import { basename, join } from "node:path";
 import { startHost } from "../host/server";
 import { migrateLibrary } from "../host/migrate-library";
+
+const diagnostics = (await Updater.localInfo.channel()) === "dev";
 
 async function launchHost() {
   const dataDir = process.env.NTA_DATA_DIR || Utils.paths.userData;
@@ -18,6 +30,7 @@ async function launchHost() {
     assets: join(PATHS.VIEWS_FOLDER, "app"),
     dataDir,
     port: Number(process.env.NTA_PORT || 4317),
+    diagnostics,
     chooseFolder: () =>
       Utils.openFileDialog({
         canChooseFiles: false,
@@ -55,9 +68,25 @@ ApplicationMenu.setApplicationMenu([
     ],
   },
 ]);
-new BrowserWindow({
+const mainWindow = new BrowserWindow({
   title: "Name the Artist",
   url: host.hostUrl,
   frame: { x: 110, y: 70, width: 1160, height: 660 },
   renderer: "native",
 });
+if (diagnostics) {
+  electrobunEventEmitter.on(
+    `host-message-${mainWindow.webview.id}`,
+    (event: ElectrobunEvent<{ detail: unknown }, unknown>) => {
+      const { detail } = event.data;
+      if (
+        detail &&
+        typeof detail === "object" &&
+        "type" in detail &&
+        detail.type === "nta-host-diagnostic"
+      ) {
+        console.warn("[NTA webview]", new Date().toISOString(), detail);
+      }
+    },
+  );
+}
