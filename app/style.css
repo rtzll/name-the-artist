@@ -107,7 +107,23 @@
   }
 
   .sleeve {
-    --sleeve-background: #17191f;
+    --sleeve-background: var(--card);
+    --sleeve-muted: color-mix(in srgb, var(--foreground), var(--muted-foreground));
+    --sleeve-glow: #dce7fc;
+    --record-groove: #3e5e9c20;
+    --record-sheen: conic-gradient(
+      from 35deg,
+      #c1d0ed,
+      #dce8fc,
+      #b3c5e7 34%,
+      #edf4ff 48%,
+      #baccec 68%,
+      #dce8fc 85%,
+      #c1d0ed
+    );
+    --record-shadow: inset 0 0 0 1px #597ab938, 0 20px 65px #405d9626;
+    --record-label-fill: #a5bfff;
+    --record-label-shadow: #354f862b;
     position: relative;
     isolation: isolate;
     display: grid;
@@ -115,12 +131,28 @@
     overflow: hidden;
     min-height: 416px;
     background: var(--sleeve-background);
+    border: 1px solid var(--border);
     color: var(--foreground);
     padding: 0;
   }
   :root.dark .sleeve {
     --sleeve-background: var(--background);
-    border: 1px solid var(--border);
+    --sleeve-muted: var(--muted-foreground);
+    --sleeve-glow: #27375a;
+    --record-groove: #d4e1ff24;
+    --record-sheen: conic-gradient(
+      from 35deg,
+      #131a2c,
+      #344b7b,
+      #1b2338 34%,
+      #567fcb 48%,
+      #1a2540 68%,
+      #283d68 85%,
+      #131a2c
+    );
+    --record-shadow: inset 0 0 0 1px #a3bcff50, 0 20px 65px #080b1499;
+    --record-label-fill: var(--fluid-accent);
+    --record-label-shadow: #10172580;
   }
   .sleeve .sleeve-copy {
     position: relative;
@@ -143,7 +175,7 @@
     max-width: 33ch;
     font-size: var(--fs-title);
     line-height: var(--lh-title);
-    color: var(--muted-foreground);
+    color: var(--sleeve-muted);
     text-wrap: pretty;
   }
   .stage-actions {
@@ -158,7 +190,7 @@
     inset: 0;
     overflow: hidden;
     pointer-events: none;
-    background: radial-gradient(ellipse at 85% 18%, #27375a, transparent 72%);
+    background: radial-gradient(ellipse at 85% 18%, var(--sleeve-glow), transparent 72%);
   }
   .sleeve-art::after {
     content: "";
@@ -183,22 +215,11 @@
     background: repeating-radial-gradient(
         circle,
         transparent 0 3px,
-        #d4e1ff24 3.5px,
+        var(--record-groove) 3.5px,
         transparent 4.5px
       ),
-      conic-gradient(
-        from 35deg,
-        #131a2c,
-        #344b7b,
-        #1b2338 34%,
-        #567fcb 48%,
-        #1a2540 68%,
-        #283d68 85%,
-        #131a2c
-      );
-    box-shadow:
-      inset 0 0 0 1px #a3bcff50,
-      0 20px 65px #080b1499;
+      var(--record-sheen);
+    box-shadow: var(--record-shadow);
   }
   .record-label {
     width: 30%;
@@ -213,10 +234,10 @@
         #15223d55 37.5% 38.5%,
         transparent 39%
       ),
-      var(--fluid-accent);
+      var(--record-label-fill);
     box-shadow:
       inset 0 0 0 1px #b7cdff80,
-      0 1px 6px #10172580;
+      0 1px 6px var(--record-label-shadow);
   }
   .sleeve-compact {
     min-height: 204px;

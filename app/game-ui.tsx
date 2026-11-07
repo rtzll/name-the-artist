@@ -33,8 +33,8 @@ export function Sleeve({
     <Card
       className={
         compact
-          ? "dark sleeve sleeve-compact grid p-0 min-h-[204px]"
-          : "dark sleeve grid p-0 min-h-[330px] md:min-h-[416px]"
+          ? "sleeve sleeve-compact grid p-0 min-h-[204px]"
+          : "sleeve grid p-0 min-h-[330px] md:min-h-[416px]"
       }
     >
       <div className="sleeve-art" aria-hidden="true">
