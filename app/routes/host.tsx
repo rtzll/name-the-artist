@@ -84,6 +84,10 @@ export default function Host() {
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [importFeedback, setImportFeedback] = useState<{
+    message: string;
+    status: "error" | "info";
+  }>();
   const [roundLimit, setRoundLimit] = useState(5);
   const [address, setAddress] = useState("");
   const [sound, setSound] = useState(true);
@@ -156,6 +160,7 @@ export default function Host() {
     setBusy(action);
     setError("");
     setNotice("");
+    setImportFeedback(undefined);
     try {
       await work();
     } catch (err) {
@@ -174,13 +179,19 @@ export default function Host() {
       });
       if (result.cancelled) return;
       await refresh();
-      setNotice(
-        result.scanned
-          ? `Found ${result.scanned} ${result.scanned === 1 ? "track" : "tracks"} in the selected folders.`
-          : "No supported audio files were found in those folders.",
-      );
-      if (result.errors.length) setError(result.errors.join("\n"));
-      else if (result.scanned && sound) play("success", { volume: 0.25 });
+      if (result.errors.length) {
+        setImportFeedback({
+          message: result.errors.join("\n"),
+          status: "error",
+        });
+      } else if (!result.scanned) {
+        setImportFeedback({
+          message: "No supported audio files were found in those folders.",
+          status: "info",
+        });
+      } else if (sound) {
+        play("success", { volume: 0.25 });
+      }
     });
   }
   function configure(nextMode: GameMode) {
@@ -334,6 +345,10 @@ export default function Host() {
                   </CardDescription>
                 </CardHeader>
                 <CardContent className="card-stack">
+                  <p className="sr-only" role="status">
+                    {tracks.length > 0 &&
+                      `${tracks.length} ${tracks.length === 1 ? "track" : "tracks"} from ${artistCount} ${artistCount === 1 ? "artist" : "artists"}`}
+                  </p>
                   {tracks.length > 0 && (
                     <div className="library-counts">
                       <div>
@@ -383,6 +398,11 @@ export default function Host() {
                         Add folder
                       </Button>
                     </form>
+                  )}
+                  {importFeedback && (
+                    <Notice status={importFeedback.status}>
+                      {importFeedback.message}
+                    </Notice>
                   )}
                 </CardContent>
                 {tracks.length > 0 && (
