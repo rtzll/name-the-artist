@@ -10,6 +10,8 @@ export function Layout({ children }: { children: React.ReactNode }) {
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <script dangerouslySetInnerHTML={{ __html: restoreTheme }} />
         <title>Name the Artist</title>
+        <link rel="icon" type="image/png" sizes="192x192" href="/icon.png" />
+        <link rel="apple-touch-icon" href="/icon.png" />
         <Meta />
         <Links />
       </head>
