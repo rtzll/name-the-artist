@@ -198,10 +198,11 @@ export default function Host() {
     });
   }
   function configure(nextMode: GameMode) {
-    return run("setup", async () => {
+    return run(nextMode === "solo" ? "round" : "setup", async () => {
       await api("game", { mode: nextMode, roundLimit });
       skipped.current.clear();
-      if (nextMode === "group") await refresh();
+      if (nextMode === "solo") await playRound();
+      else await refresh();
     });
   }
   function reset() {
@@ -214,45 +215,43 @@ export default function Host() {
     });
   }
   function startRound() {
-    return run("round", async () => {
-      const element = audio.current;
-      if (!element) return;
-      const round = await api<PreparedRound>("prepare", {
-        skip: [...skipped.current],
-      });
-      try {
-        const loaded = waitForMedia(element, "loadeddata");
-        element.src = `/api/audio/${round.trackId}?host=${token}`;
-        element.load();
-        await loaded;
-        const latestStart = Math.max(
-          0,
-          element.duration - ROUND_MS / 1000 - 0.5,
-        );
-        if (Number.isFinite(latestStart) && latestStart > 0.1) {
-          const seek = waitForMedia(element, "seeked");
-          element.currentTime = 0.1 + Math.random() * (latestStart - 0.1);
-          await seek;
-        }
-        await element.play();
-      } catch (err) {
-        element.pause();
-        skipped.current.add(round.trackId);
-        const track = info?.tracks.find((entry) => entry.id === round.trackId);
-        throw new Error(
-          `Could not play ${track ? `“${track.title}”` : "this track"}. Start the round again to try another track.`,
-          { cause: err },
-        );
-      }
-      try {
-        await api("start", { id: round.id });
-        if (stopTimer.current) clearTimeout(stopTimer.current);
-        stopTimer.current = setTimeout(() => element.pause(), ROUND_MS);
-      } catch (err) {
-        element.pause();
-        throw err;
-      }
+    return run("round", playRound);
+  }
+  async function playRound() {
+    const element = audio.current;
+    if (!element) return;
+    const round = await api<PreparedRound>("prepare", {
+      skip: [...skipped.current],
     });
+    try {
+      const loaded = waitForMedia(element, "loadeddata");
+      element.src = `/api/audio/${round.trackId}?host=${token}`;
+      element.load();
+      await loaded;
+      const latestStart = Math.max(0, element.duration - ROUND_MS / 1000 - 0.5);
+      if (Number.isFinite(latestStart) && latestStart > 0.1) {
+        const seek = waitForMedia(element, "seeked");
+        element.currentTime = 0.1 + Math.random() * (latestStart - 0.1);
+        await seek;
+      }
+      await element.play();
+    } catch (err) {
+      element.pause();
+      skipped.current.add(round.trackId);
+      const track = info?.tracks.find((entry) => entry.id === round.trackId);
+      throw new Error(
+        `Could not play ${track ? `“${track.title}”` : "this track"}. Start the round again to try another track.`,
+        { cause: err },
+      );
+    }
+    try {
+      await api("start", { id: round.id });
+      if (stopTimer.current) clearTimeout(stopTimer.current);
+      stopTimer.current = setTimeout(() => element.pause(), ROUND_MS);
+    } catch (err) {
+      element.pause();
+      throw err;
+    }
   }
 
   const tracks = info?.tracks ?? [];
@@ -310,6 +309,7 @@ export default function Host() {
                   <Button
                     type="button"
                     leadingIcon={Headphones}
+                    loading={busy === "round"}
                     disabled={!!busy}
                     onClick={() => void configure("solo")}
                   >
@@ -599,24 +599,22 @@ export default function Host() {
             <div className="workspace-grid">
               <div className="card-stack">
                 {room.phase === "lobby" && mode === "solo" ? (
-                  <Sleeve>
-                    <h2 className="sleeve-title">Ready to listen?</h2>
-                    <p className="sleeve-description">
-                      Pick the artist before the timer runs out. Fast, correct
-                      guesses earn more points.
-                    </p>
-                    <div className="stage-actions">
-                      <Button
-                        type="button"
-                        leadingIcon={Play}
-                        loading={busy === "round"}
-                        disabled={!!busy || !connected}
-                        onClick={startRound}
-                      >
-                        {busy === "round" ? "Loading excerpt" : "Start round"}
-                      </Button>
-                    </div>
-                  </Sleeve>
+                  <Card>
+                    {busy === "round" ? (
+                      <CardContent role="status">Loading excerpt…</CardContent>
+                    ) : (
+                      <CardContent>
+                        <Button
+                          type="button"
+                          leadingIcon={Play}
+                          disabled={!!busy || !connected}
+                          onClick={startRound}
+                        >
+                          {error ? "Try again" : "Start round"}
+                        </Button>
+                      </CardContent>
+                    )}
+                  </Card>
                 ) : room.phase === "lobby" ? (
                   <Card>
                     <CardHeader>
