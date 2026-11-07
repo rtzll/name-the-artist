@@ -316,8 +316,16 @@
     text-box: normal;
   }
   .answer-number {
-    min-width: 16px;
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 24px;
+    height: 24px;
+    border: 1px solid var(--border);
+    border-radius: 5px;
     color: var(--muted-foreground);
+    font-family: inherit;
+    font-size: var(--fs-caption);
     font-variant-numeric: tabular-nums;
   }
   .result-line {

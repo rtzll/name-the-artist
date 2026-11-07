@@ -125,6 +125,50 @@ export function RoundPanel({
   answer: (option: string) => void;
 }) {
   const player = room.players.find((entry) => entry.id === playerId);
+  const options = room.round?.options;
+  const canAnswer =
+    room.phase === "playing" &&
+    connected &&
+    !!player &&
+    !player.answered &&
+    !locked;
+
+  useEffect(() => {
+    if (!canAnswer || !options) return;
+
+    function handleAnswerKey(event: KeyboardEvent) {
+      if (
+        event.defaultPrevented ||
+        event.repeat ||
+        event.isComposing ||
+        event.altKey ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.shiftKey ||
+        !/^[1-4]$/.test(event.key)
+      )
+        return;
+
+      const target = event.target;
+      if (
+        (target instanceof HTMLElement && target.isContentEditable) ||
+        (target instanceof Element &&
+          target.closest(
+            "input, textarea, select, [role='textbox'], [role='dialog'], [role='alertdialog']",
+          ))
+      )
+        return;
+
+      const option = options?.[Number(event.key) - 1];
+      if (option === undefined) return;
+      event.preventDefault();
+      answer(option);
+    }
+
+    window.addEventListener("keydown", handleAnswerKey);
+    return () => window.removeEventListener("keydown", handleAnswerKey);
+  }, [answer, canAnswer, options]);
+
   const roundLabel = `Round ${room.roundNumber} of ${room.roundLimit}`;
   if (room.phase === "playing") {
     return (
@@ -145,7 +189,7 @@ export function RoundPanel({
                 : "Choose the artist you hear."}
             </p>
             <div className="answer-grid">
-              {room.round?.options.map((option, index) => (
+              {options?.map((option, index) => (
                 <Button
                   variant={locked === option ? "secondary" : "tertiary"}
                   className="answer h-auto min-h-12 justify-start py-2.5 whitespace-normal [&>span:last-child]:w-full"
@@ -153,13 +197,14 @@ export function RoundPanel({
                   type="button"
                   active={locked === option}
                   data-chosen={locked === option || undefined}
-                  disabled={!connected || !!locked || player.answered}
+                  disabled={!canAnswer}
+                  aria-keyshortcuts={String(index + 1)}
                   onClick={() => answer(option)}
                 >
                   <span className="answer-label">
-                    <span className="answer-number" aria-hidden="true">
+                    <kbd className="answer-number" aria-hidden="true">
                       {index + 1}
-                    </span>
+                    </kbd>
                     <span className="min-w-0 wrap-anywhere">{option}</span>
                     {locked === option && (
                       <Check
