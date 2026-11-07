@@ -3,7 +3,7 @@ import { randomBytes } from "node:crypto";
 import { networkInterfaces } from "node:os";
 import { mkdir } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
-import { Library } from "./library";
+import { Library, type Track } from "./library";
 import {
   makeGameMachine,
   publicState,
@@ -223,7 +223,7 @@ export async function startHost(options: {
           if (url.pathname === "/api/prepare" && req.method === "POST") {
             const body = await req.json();
             const snapshot = actor.getSnapshot();
-            const { mode, played, roundLimit, round } = snapshot.context;
+            const { mode, played, roundLimit } = snapshot.context;
             if (
               !mode ||
               snapshot.matches("playing") ||
@@ -236,16 +236,20 @@ export async function startHost(options: {
             const skipped = Array.isArray(body.skip)
               ? new Set(body.skip)
               : new Set();
-            const available = tracks.filter(
-              (track) => !played.includes(track.id) && !skipped.has(track.id),
-            );
-            const differentArtist = available.filter(
-              (track) => track.artist !== round?.artist,
-            );
-            const pool = differentArtist.length ? differentArtist : available;
-            const track = pool[Math.floor(Math.random() * pool.length)];
-            if (!track)
+            const availableByArtist = new Map<string, Track[]>();
+            for (const track of tracks) {
+              if (played.includes(track.id) || skipped.has(track.id)) continue;
+              const artistTracks = availableByArtist.get(track.artist);
+              if (artistTracks) artistTracks.push(track);
+              else availableByArtist.set(track.artist, [track]);
+            }
+            const artistPools = [...availableByArtist.values()];
+            if (!artistPools.length)
               return fail("No playable tracks remain in this game", 409);
+            const artistTracks =
+              artistPools[Math.floor(Math.random() * artistPools.length)];
+            const track =
+              artistTracks[Math.floor(Math.random() * artistTracks.length)];
             const artists = [...new Set(tracks.map((track) => track.artist))];
             const shuffled = <T>(list: T[]) => {
               for (let i = list.length - 1; i > 0; i--) {

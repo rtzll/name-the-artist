@@ -1,4 +1,4 @@
-import { test, expect } from "bun:test";
+import { test, expect, spyOn } from "bun:test";
 import { createActor, SimulatedClock } from "xstate";
 import {
   mkdtemp,
@@ -234,6 +234,68 @@ test("HTTP and real WebSocket clients: join, answer, reconnect; audio and librar
     for (const ws of sockets) ws.close();
     host.stop();
     await new Promise((r) => setTimeout(r, 30));
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("round selection gives artists equal odds and allows consecutive tracks by the same artist", async () => {
+  const root = await mkdtemp(join(tmpdir(), "nta-round-selection-"));
+  const host = await startHost({
+    dataDir: join(root, "data"),
+    assets: root,
+    hostname: "127.0.0.1",
+    port: 0,
+  });
+  const post = (path: string, body = {}) =>
+    fetch(`http://127.0.0.1:${host.server.port}/api/${path}`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${host.hostToken}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(body),
+    });
+  const random = spyOn(Math, "random");
+  try {
+    const music = join(root, "Music");
+    for (const [artist, songs] of [
+      ["Amber", ["a", "b", "c"]],
+      ["Moss", ["one"]],
+    ] as const) {
+      const dir = join(music, artist);
+      await mkdir(dir, { recursive: true });
+      for (const song of songs) await writeFile(join(dir, song + ".mp3"), "");
+    }
+    await host.library.import([music]);
+    const [firstAmber, skippedAmber, lastAmber, moss] = host.library.all();
+    expect((await post("game", { mode: "solo", roundLimit: 5 })).status).toBe(
+      200,
+    );
+
+    random.mockReturnValue(0.5);
+    const minority = await (await post("prepare")).json();
+    expect(minority.trackId).toBe(moss.id);
+
+    random.mockReturnValue(0);
+    const first = await (await post("prepare")).json();
+    expect(first.trackId).toBe(firstAmber.id);
+    expect((await post("start", { id: first.id })).status).toBe(200);
+    await post("end");
+
+    const skip = [skippedAmber.id];
+    const second = await (await post("prepare", { skip })).json();
+    expect(second.trackId).toBe(lastAmber.id);
+    expect((await post("start", { id: second.id })).status).toBe(200);
+    await post("end");
+
+    const remaining = await (await post("prepare", { skip })).json();
+    expect(remaining.trackId).toBe(moss.id);
+    expect((await post("prepare", { skip: [...skip, moss.id] })).status).toBe(
+      409,
+    );
+  } finally {
+    random.mockRestore();
+    host.stop();
     await rm(root, { recursive: true, force: true });
   }
 });
