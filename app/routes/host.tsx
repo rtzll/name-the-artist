@@ -10,6 +10,7 @@ import {
 import { QRCodeSVG } from "qrcode.react";
 import { play, setEnabled, unlock } from "cuelume";
 import { useRoom } from "../client";
+import { handleNextRoundKey } from "../next-round-shortcut";
 import { getRoundCue } from "../round-cue";
 import { Notice, OptionField, RoundPanel, Sleeve, Standings } from "../game-ui";
 import { Badge } from "../fluid/ui/badge";
@@ -97,6 +98,7 @@ export default function Host() {
   const [sound, setSound] = useState(true);
   const [confirmReset, setConfirmReset] = useState(false);
   const audio = useRef<HTMLAudioElement>(null);
+  const nextRoundButton = useRef<HTMLButtonElement>(null);
   const libraryTitle = useRef<HTMLHeadingElement>(null);
   const stopTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const skipped = useRef(new Set<string>());
@@ -111,6 +113,16 @@ export default function Host() {
   } = useRoom(token ? `host=${token}` : "");
   const active = room?.phase === "playing";
   const mode = room?.mode;
+  const canUseNextRoundShortcut =
+    room?.phase === "reveal" && !room.complete && !confirmReset;
+
+  useEffect(() => {
+    if (!canUseNextRoundShortcut) return;
+    const onKeyDown = (event: KeyboardEvent) =>
+      handleNextRoundKey(event, nextRoundButton.current);
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [canUseNextRoundShortcut]);
 
   useEffect(() => {
     const host =
@@ -765,8 +777,10 @@ export default function Host() {
                             </Button>
                           ) : (
                             <Button
+                              ref={nextRoundButton}
                               type="button"
                               leadingIcon={Play}
+                              aria-keyshortcuts="Enter"
                               loading={busy === "round"}
                               disabled={
                                 !!busy ||
