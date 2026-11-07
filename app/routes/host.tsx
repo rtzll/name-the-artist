@@ -244,6 +244,7 @@ export default function Host() {
 
   const tracks = info?.tracks ?? [];
   const artistCount = new Set(tracks.map((track) => track.artist)).size;
+  const canPlay = artistCount >= 2;
   const onlineCount = room?.connected.length ?? 0;
   const gameTitle = room?.complete
     ? "Game complete"
@@ -291,29 +292,26 @@ export default function Host() {
               <p className="sleeve-description">
                 A short clip. One artist to guess. Play with your music library.
               </p>
-              <div className="stage-actions">
-                <Button
-                  type="button"
-                  leadingIcon={Headphones}
-                  disabled={!!busy || artistCount < 2}
-                  onClick={() => void configure("solo")}
-                >
-                  Play solo
-                </Button>
-                <Button
-                  type="button"
-                  variant="tertiary"
-                  leadingIcon={Users}
-                  disabled={!!busy || artistCount < 2}
-                  onClick={() => void configure("group")}
-                >
-                  Host on Wi-Fi
-                </Button>
-              </div>
-              {artistCount < 2 && (
-                <p className="sleeve-note">
-                  Add music from at least two artists to start.
-                </p>
+              {canPlay && (
+                <div className="stage-actions">
+                  <Button
+                    type="button"
+                    leadingIcon={Headphones}
+                    disabled={!!busy}
+                    onClick={() => void configure("solo")}
+                  >
+                    Play solo
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="tertiary"
+                    leadingIcon={Users}
+                    disabled={!!busy}
+                    onClick={() => void configure("group")}
+                  >
+                    Host on Wi-Fi
+                  </Button>
+                </div>
               )}
             </Sleeve>
             <aside className="card-stack" aria-label="Game setup">
@@ -330,21 +328,25 @@ export default function Host() {
                     />
                   </div>
                   <CardDescription>
-                    Choose folders on your Mac. Your original files stay in
-                    place.
+                    {canPlay
+                      ? "Choose folders on your Mac."
+                      : "Add music from at least two artists to start."}{" "}
+                    Your original files stay in place.
                   </CardDescription>
                 </CardHeader>
                 <CardContent className="card-stack">
-                  <div className="library-counts">
-                    <div>
-                      <strong>{tracks.length.toLocaleString()}</strong>
-                      <span>Tracks</span>
+                  {tracks.length > 0 && (
+                    <div className="library-counts">
+                      <div>
+                        <strong>{tracks.length.toLocaleString()}</strong>
+                        <span>Tracks</span>
+                      </div>
+                      <div>
+                        <strong>{artistCount.toLocaleString()}</strong>
+                        <span>Artists</span>
+                      </div>
                     </div>
-                    <div>
-                      <strong>{artistCount.toLocaleString()}</strong>
-                      <span>Artists</span>
-                    </div>
-                  </div>
+                  )}
                   <OptionField
                     id="layout"
                     label="Folder structure"
@@ -361,7 +363,7 @@ export default function Host() {
                   />
                   {info.nativeDialog ? (
                     <Button
-                      variant={artistCount < 2 ? "primary" : "secondary"}
+                      variant={canPlay ? "secondary" : "primary"}
                       leadingIcon={FolderOpen}
                       type="button"
                       className="w-full"
@@ -389,7 +391,7 @@ export default function Host() {
                       </Field>
                       <Button
                         type="submit"
-                        variant="secondary"
+                        variant={canPlay ? "secondary" : "primary"}
                         loading={busy === "import"}
                         disabled={!!busy}
                       >
@@ -495,7 +497,7 @@ export default function Host() {
                     onChange={(value) => setRoundLimit(Number(value))}
                     disabled={!!busy}
                     description={
-                      artistCount >= 2 && tracks.length < roundLimit
+                      canPlay && tracks.length < roundLimit
                         ? `Your library has enough tracks for ${tracks.length} rounds.`
                         : undefined
                     }
