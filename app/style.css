@@ -28,15 +28,19 @@
 
   .app-shell {
     --controls-gutter: 56px;
+    --top-gutter: minmax(var(--controls-gutter), 1fr);
     display: grid;
     grid-template-rows:
-      minmax(var(--controls-gutter), 1fr)
+      var(--top-gutter)
       auto
       minmax(var(--controls-gutter), 1fr);
     min-height: 100dvh;
   }
-  .app-shell:has(.player-app) {
-    grid-template-rows: 0 auto minmax(var(--controls-gutter), 1fr);
+  .app-shell:has(> .player-app) {
+    --top-gutter: 0px;
+  }
+  .app-shell:has(> .host-app[data-game-mode]) {
+    --top-gutter: clamp(20px, 4vw, 32px);
   }
   .app-shell > main {
     grid-row: 2;

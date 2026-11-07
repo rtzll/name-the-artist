@@ -253,7 +253,7 @@ export default function Host() {
       : "Listening room";
 
   return (
-    <main className="host-app">
+    <main className="host-app" data-game-mode={mode ?? undefined}>
       <audio ref={audio} preload="auto" />
       <div className="app-frame workspace">
         {error || roomError ? (
