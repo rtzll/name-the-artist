@@ -23,6 +23,7 @@ import {
 } from "./fluid/ui/table";
 import { ROUND_MS } from "../src/shared/game";
 import type { Room } from "./client";
+import { ThemeToggle } from "./theme";
 
 export function AppBar({ children }: { children?: ReactNode }) {
   return (
@@ -31,7 +32,10 @@ export function AppBar({ children }: { children?: ReactNode }) {
         <div className="wordmark">
           <Disc3 size={20} aria-hidden /> Name the Artist
         </div>
-        {children}
+        <div className="flex shrink-0 items-center gap-2">
+          {children}
+          <ThemeToggle />
+        </div>
       </div>
     </header>
   );

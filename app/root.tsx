@@ -1,12 +1,14 @@
 import { Links, Meta, Outlet, Scripts } from "react-router";
 import { FluidProvider } from "./fluid/lib/fluid-provider";
+import { restoreTheme } from "./theme";
 import "./style.css";
 export function Layout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en">
+    <html lang="en" className="dark" suppressHydrationWarning>
       <head>
         <meta charSet="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <script dangerouslySetInnerHTML={{ __html: restoreTheme }} />
         <title>Name the Artist</title>
         <Meta />
         <Links />

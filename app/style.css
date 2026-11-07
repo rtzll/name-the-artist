@@ -97,15 +97,20 @@
   }
 
   .sleeve {
+    --sleeve-background: #17191f;
     position: relative;
     isolation: isolate;
     display: grid;
     align-items: end;
     overflow: hidden;
     min-height: 416px;
-    background: #17191f;
+    background: var(--sleeve-background);
     color: var(--foreground);
     padding: 0;
+  }
+  :root.dark .sleeve {
+    --sleeve-background: var(--background);
+    border: 1px solid var(--border);
   }
   .sleeve .sleeve-copy {
     position: relative;
@@ -154,8 +159,8 @@
     inset: 0;
     background: linear-gradient(
       90deg,
-      #17191f 6%,
-      #17191fcc 38%,
+      var(--sleeve-background) 6%,
+      color-mix(in srgb, var(--sleeve-background) 80%, transparent) 38%,
       transparent 78%
     );
   }
