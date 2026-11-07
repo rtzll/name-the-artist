@@ -41,11 +41,12 @@ bun test
 bun run build
 ```
 
-Run `bun run dev:hmr` to hot-reload React and CSS in the desktop window
-while the game host keeps running. A full page refresh reconnects to the
+Run `bun run dev` to hot-reload React and CSS in the desktop window while
+the game host keeps running. A full page refresh reconnects to the
 same game and can interrupt the current clip. Restart the command for
 desktop or game-server changes. Phones use the player UI bundled at startup.
 Vite listens on `127.0.0.1:5173` by default. Set `NTA_HMR_PORT` to change it.
+Run `bun run dev:bundled` to test the desktop app with its bundled UI.
 
 With FFmpeg installed, `bun run fixtures` generates synthetic audio under
 `.dev-data/fixture-library`. For browser development, run `bun run build:web`
