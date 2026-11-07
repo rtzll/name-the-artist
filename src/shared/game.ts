@@ -1,6 +1,8 @@
 import { createMachine, types } from "xstate";
-export const ROUND_MS = 12_000;
+export const ROUND_MS = 20_000;
 export const SOLO_ID = "solo";
+const CORRECT_ANSWER_POINTS = 800;
+const MAX_SPEED_BONUS = 200;
 export type GameMode = "solo" | "group";
 export type Player = { id: string; name: string; score: number };
 export type Round = {
@@ -134,7 +136,8 @@ export function makeGameMachine() {
             const elapsedMs = Math.max(0, event.now - context.startedAt);
             const points =
               event.option === context.round.artist
-                ? 500 + Math.round(500 * Math.max(0, 1 - elapsedMs / ROUND_MS))
+                ? CORRECT_ANSWER_POINTS +
+                  Math.round(MAX_SPEED_BONUS * (1 - elapsedMs / ROUND_MS))
                 : 0;
             return {
               target: context.mode === "solo" ? "reveal" : undefined,

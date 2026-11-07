@@ -25,7 +25,8 @@ bun run dev
 2. Pick a round count and choose **Play solo** or **Host on Wi-Fi**.
 3. For a Wi-Fi game, have players join the same trusted local network and scan
    the QR code. Wait until everyone connects before starting the first round.
-4. Guess within 12 seconds. Faster correct answers earn more points.
+4. Guess within 20 seconds. A correct answer earns 800 points, plus up to 200
+   for answering quickly.
 
 The Mac keeps the music files and a local SQLite index. Phones receive choices
 and results over the local network. **Remove** in the track list removes the

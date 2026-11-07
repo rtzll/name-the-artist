@@ -25,14 +25,18 @@ test("authoritative scoring: first answer wins, late answers fail, answers stay 
   const actor = createActor(makeGameMachine(), { clock });
   actor.start();
   actor.send({ type: "CONFIGURE", mode: "group", roundLimit: 5 });
-  for (const id of ["a", "b", "c"]) actor.send({ type: "JOIN", id, name: id });
+  for (const id of ["a", "b", "c", "d"])
+    actor.send({ type: "JOIN", id, name: id });
   actor.send({ type: "START", round, now: 1000 });
   actor.send({ type: "ANSWER", id: "a", option: "Amber", now: 2000 });
   actor.send({ type: "ANSWER", id: "a", option: "Moss", now: 2100 });
   actor.send({ type: "ANSWER", id: "b", option: "Moss", now: 3000 });
-  actor.send({ type: "ANSWER", id: "c", option: "Amber", now: 13000 });
+  actor.send({ type: "ANSWER", id: "c", option: "Amber", now: 21_000 });
+  actor.send({ type: "ANSWER", id: "d", option: "Amber", now: 20_999 });
   const context = actor.getSnapshot().context;
-  expect(context.answers.a.points).toBe(958);
+  expect(context.endsAt).toBe(21_000);
+  expect(context.answers.a.points).toBe(990);
+  expect(context.answers.d.points).toBe(800);
   expect(context.answers.a.option).toBe("Amber");
   expect(context.answers.b.points).toBe(0);
   expect(context.answers.c).toBeUndefined();
@@ -41,9 +45,11 @@ test("authoritative scoring: first answer wins, late answers fail, answers stay 
   expect(view.players.every((p) => p.score === 0)).toBe(true);
   expect(JSON.stringify(view)).not.toContain("Secret title");
   expect(JSON.stringify(view)).not.toContain("secret-file-id");
-  clock.increment(12000);
+  clock.increment(19_999);
+  expect(actor.getSnapshot().value).toBe("playing");
+  clock.increment(1);
   expect(actor.getSnapshot().value).toBe("reveal");
-  expect(publicState("reveal", context).players[0].score).toBe(958);
+  expect(publicState("reveal", context).players[0].score).toBe(990);
   actor.stop();
 });
 test("solo answers reveal immediately, complete a game and reset the score", () => {
@@ -55,7 +61,7 @@ test("solo answers reveal immediately, complete a game and reset the score", () 
   const result = actor.getSnapshot();
   expect(result.value).toBe("reveal");
   expect(publicState("reveal", result.context).complete).toBe(true);
-  expect(result.context.players[SOLO_ID].score).toBe(958);
+  expect(result.context.players[SOLO_ID].score).toBe(990);
   actor.send({
     type: "START",
     round: { ...round, id: "r2", trackId: "t2" },
