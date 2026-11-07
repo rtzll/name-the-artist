@@ -190,7 +190,7 @@ export function RoundPanel({
               {options?.map((option, index) => (
                 <Button
                   variant={locked === option ? "secondary" : "tertiary"}
-                  className="answer h-auto min-h-12 justify-start py-2.5 whitespace-normal [&>span:last-child]:w-full"
+                  className="answer h-auto min-h-12 w-full py-2.5 text-start whitespace-normal"
                   key={option}
                   type="button"
                   active={locked === option}
@@ -204,13 +204,7 @@ export function RoundPanel({
                       {index + 1}
                     </kbd>
                     <span className="min-w-0 wrap-anywhere">{option}</span>
-                    {locked === option && (
-                      <Check
-                        size={16}
-                        className="ml-auto shrink-0"
-                        aria-hidden
-                      />
-                    )}
+                    {locked === option && <Check size={16} aria-hidden />}
                   </span>
                 </Button>
               ))}

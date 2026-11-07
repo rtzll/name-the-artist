@@ -318,17 +318,14 @@
     gap: 8px;
   }
   .answer-label {
-    display: flex;
+    display: grid;
+    grid-template-columns: 24px minmax(0, 1fr) 16px;
     align-items: center;
-    width: 100%;
     gap: 10px;
-    text-box: normal;
   }
   .answer-number {
     display: grid;
-    flex: none;
     place-items: center;
-    width: 24px;
     height: 24px;
     border: 1px solid var(--border);
     border-radius: 5px;
@@ -393,6 +390,16 @@
       line-height: 1.5;
     }
   }
+}
+
+/* Let both Fluid Button label wrappers fill the row before aligning the columns. */
+.answer-grid .answer > span:last-child,
+.answer-grid .answer > span:last-child > span {
+  flex: 1;
+  min-width: 0;
+}
+.answer-grid .answer > span:last-child > span {
+  text-box: normal;
 }
 
 /* Answer buttons stay readable after a guess locks every option. */
