@@ -1,7 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Check, Headphones } from "lucide-react";
-import { motion } from "motion/react";
-import { spring } from "./fluid/lib/springs";
 import { Badge } from "./fluid/ui/badge";
 import { Banner, BannerTitle } from "./fluid/ui/banner";
 import { Button } from "./fluid/ui/button";
@@ -229,51 +227,41 @@ export function RoundPanel({
   }
   if (!room.reveal) return null;
   const result = playerId ? room.reveal.answers[playerId] : undefined;
+  const points = result?.points ?? 0;
+  const verdict = points
+    ? "Correct"
+    : result
+      ? "Incorrect"
+      : room.mode === "solo"
+        ? "Time’s up"
+        : "No answer";
+
   return (
-    <motion.div
-      className="round-panel reveal-panel"
-      key={room.round?.id}
-      initial={{ opacity: 0 }}
-      animate={{ opacity: 1 }}
-      transition={spring.moderate}
-    >
-      <div className="card-line">
-        <Badge color="gray">{room.complete ? "Final round" : roundLabel}</Badge>
-        {player && (
-          <Badge
-            color={result && result.points > 0 ? "emerald" : "gray"}
-            variant="dot"
-          >
-            {result
-              ? result.points > 0
-                ? "Correct"
-                : "Incorrect"
-              : "No answer"}
-          </Badge>
-        )}
-      </div>
+    <div className="reveal-panel">
+      <p className="text-caption text-muted-foreground">{roundLabel}</p>
       <div className="grid gap-1">
-        <h2 className="display-title wrap-anywhere">{room.reveal.artist}</h2>
+        <h2 className="reveal-artist wrap-anywhere">{room.reveal.artist}</h2>
         <p className="muted-copy wrap-anywhere">{room.reveal.title}</p>
       </div>
       {player && (
         <div className="result-line">
-          <strong className="display-title tabular-nums">
-            +{result?.points ?? 0}
-          </strong>
-          <div className="grid gap-0.5">
-            <span>Round points</span>
+          <div className="grid min-w-0 gap-0.5">
+            <p className="result-verdict">{verdict}</p>
             {result && (
-              <span className="muted-copy">
-                {result.points > 0
+              <p className="muted-copy wrap-anywhere">
+                {points
                   ? `Answered in ${(result.elapsedMs / 1000).toFixed(1)}s`
                   : `You chose ${result.option}`}
-              </span>
+              </p>
             )}
           </div>
+          <p className="text-muted-foreground tabular-nums">
+            {points > 0 && "+"}
+            {points.toLocaleString()} pts
+          </p>
         </div>
       )}
-    </motion.div>
+    </div>
   );
 }
 

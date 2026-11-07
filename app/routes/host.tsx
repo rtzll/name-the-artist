@@ -263,6 +263,13 @@ export default function Host() {
     : mode === "solo"
       ? "Solo practice"
       : "Listening room";
+  const soloScore =
+    room?.players.find((player) => player.id === SOLO_ID)?.score ?? 0;
+  const newGame = (
+    <Button type="button" disabled={!!busy} onClick={() => void reset()}>
+      New game
+    </Button>
+  );
 
   return (
     <main className="host-app" data-game-mode={mode ?? undefined}>
@@ -548,20 +555,19 @@ export default function Host() {
           <>
             <div className="page-heading">
               <div className="grid gap-1.5">
-                <h1 className="display-title">{gameTitle}</h1>
+                <h1
+                  className={mode === "solo" ? "solo-title" : "display-title"}
+                >
+                  {gameTitle}
+                </h1>
                 <p className="muted-copy">
-                  {mode === "solo" ? "Solo game" : "Wi-Fi game"} ·{" "}
-                  {room.roundLimit} rounds
+                  {mode === "solo"
+                    ? `Total score · ${soloScore.toLocaleString()} pts`
+                    : `Wi-Fi game · ${room.roundLimit} rounds`}
                 </p>
               </div>
               {room.complete ? (
-                <Button
-                  type="button"
-                  disabled={!!busy}
-                  onClick={() => void reset()}
-                >
-                  New game
-                </Button>
+                mode === "group" && newGame
               ) : (
                 <Dialog open={confirmReset} onOpenChange={setConfirmReset}>
                   <DialogTrigger asChild>
@@ -596,7 +602,7 @@ export default function Host() {
                 </Dialog>
               )}
             </div>
-            <div className="workspace-grid">
+            <div className={mode === "group" ? "workspace-grid" : undefined}>
               <div className="card-stack">
                 {room.phase === "lobby" && mode === "solo" ? (
                   <Card>
@@ -696,7 +702,13 @@ export default function Host() {
                   </Card>
                 ) : (
                   <Card>
-                    <CardContent>
+                    <CardContent
+                      className={
+                        mode === "solo"
+                          ? "px-5 pt-5 sm:px-7 sm:pt-7"
+                          : undefined
+                      }
+                    >
                       <RoundPanel
                         room={room}
                         playerId={mode === "solo" ? SOLO_ID : undefined}
@@ -706,107 +718,118 @@ export default function Host() {
                         answer={answer}
                       />
                     </CardContent>
-                    {((!active && !room.complete) ||
-                      (active && mode === "group")) && (
-                      <CardFooter>
-                        {active ? (
-                          <Button
-                            type="button"
-                            variant="tertiary"
-                            disabled={!!busy}
-                            onClick={() =>
-                              void run("end", async () => {
-                                await api("end", {});
-                              })
-                            }
-                          >
-                            Reveal artist
-                          </Button>
-                        ) : (
-                          <Button
-                            type="button"
-                            leadingIcon={Play}
-                            loading={busy === "round"}
-                            disabled={
-                              !!busy ||
-                              !connected ||
-                              (mode === "group" && !onlineCount)
-                            }
-                            onClick={startRound}
-                          >
-                            {busy === "round"
-                              ? "Loading excerpt"
-                              : "Next round"}
-                          </Button>
-                        )}
+                    {room.complete && mode === "solo" ? (
+                      <CardFooter className="justify-end px-5 pt-5 sm:px-7">
+                        {newGame}
                       </CardFooter>
+                    ) : (
+                      ((!active && !room.complete) ||
+                        (active && mode === "group")) && (
+                        <CardFooter
+                          className={
+                            mode === "solo"
+                              ? "justify-end px-5 pt-5 sm:px-7"
+                              : undefined
+                          }
+                        >
+                          {active ? (
+                            <Button
+                              type="button"
+                              variant="tertiary"
+                              disabled={!!busy}
+                              onClick={() =>
+                                void run("end", async () => {
+                                  await api("end", {});
+                                })
+                              }
+                            >
+                              Reveal artist
+                            </Button>
+                          ) : (
+                            <Button
+                              type="button"
+                              leadingIcon={Play}
+                              loading={busy === "round"}
+                              disabled={
+                                !!busy ||
+                                !connected ||
+                                (mode === "group" && !onlineCount)
+                              }
+                              onClick={startRound}
+                            >
+                              {busy === "round"
+                                ? "Loading excerpt"
+                                : "Next round"}
+                            </Button>
+                          )}
+                        </CardFooter>
+                      )
                     )}
                   </Card>
                 )}
               </div>
-              <Card>
-                <CardHeader>
-                  <div className="card-line">
-                    <CardTitle role="heading" aria-level={2}>
-                      {room.complete
-                        ? "Final scores"
-                        : mode === "solo"
-                          ? "Your score"
-                          : "Players"}
-                    </CardTitle>
-                    {mode === "group" && (
+              {mode === "group" && (
+                <Card>
+                  <CardHeader>
+                    <div className="card-line">
+                      <CardTitle role="heading" aria-level={2}>
+                        {room.complete ? "Final scores" : "Players"}
+                      </CardTitle>
                       <Badge color="gray">{room.players.length}</Badge>
+                    </div>
+                    {room.players.length === 0 && (
+                      <CardDescription>
+                        Players appear here as they join.
+                      </CardDescription>
                     )}
-                  </div>
-                  {room.players.length === 0 && (
-                    <CardDescription>
-                      Players appear here as they join.
-                    </CardDescription>
-                  )}
-                </CardHeader>
-                {room.players.length > 0 && (
-                  <CardContent>
-                    {mode === "group" && room.phase === "lobby" ? (
-                      <ul className="card-stack">
-                        {room.players.map((player) => (
-                          <li key={player.id}>
-                            <form
-                              className="inline-form"
-                              onSubmit={(event) => {
-                                event.preventDefault();
-                                const name = new FormData(
-                                  event.currentTarget,
-                                ).get("name");
-                                void run("rename", async () => {
-                                  await api("rename", { id: player.id, name });
-                                });
-                              }}
-                            >
-                              <Input
-                                aria-label={`Name for ${player.name}`}
-                                key={player.name}
-                                name="name"
-                                defaultValue={player.name}
-                                maxLength={32}
-                                required
-                              />
-                              <Button
-                                variant="ghost"
-                                type="submit"
-                                disabled={!!busy}
+                  </CardHeader>
+                  {room.players.length > 0 && (
+                    <CardContent>
+                      {room.phase === "lobby" ? (
+                        <ul className="card-stack">
+                          {room.players.map((player) => (
+                            <li key={player.id}>
+                              <form
+                                className="inline-form"
+                                onSubmit={(event) => {
+                                  event.preventDefault();
+                                  const name = new FormData(
+                                    event.currentTarget,
+                                  ).get("name");
+                                  void run("rename", async () => {
+                                    await api("rename", {
+                                      id: player.id,
+                                      name,
+                                    });
+                                  });
+                                }}
                               >
-                                Save
-                              </Button>
-                            </form>
-                          </li>
-                        ))}
-                      </ul>
-                    ) : (
-                      <Standings room={room} />
-                    )}
-                  </CardContent>
-                )}
-              </Card>
+                                <Input
+                                  aria-label={`Name for ${player.name}`}
+                                  key={player.name}
+                                  name="name"
+                                  defaultValue={player.name}
+                                  maxLength={32}
+                                  required
+                                />
+                                <Button
+                                  variant="ghost"
+                                  type="submit"
+                                  disabled={!!busy}
+                                >
+                                  Save
+                                </Button>
+                              </form>
+                            </li>
+                          ))}
+                        </ul>
+                      ) : (
+                        <Standings room={room} />
+                      )}
+                    </CardContent>
+                  )}
+                </Card>
+              )}
             </div>
           </>
         )}

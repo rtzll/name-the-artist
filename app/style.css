@@ -57,6 +57,15 @@
     display: grid;
     gap: 16px;
   }
+  .host-app[data-game-mode="solo"] .workspace {
+    max-width: 800px;
+  }
+  .solo-title,
+  .result-verdict {
+    font-size: var(--fs-title);
+    line-height: var(--lh-title);
+    font-variation-settings: "wght" 620;
+  }
   .workspace-grid {
     display: grid;
     grid-template-columns: minmax(0, 2fr) minmax(280px, 1fr);
@@ -328,11 +337,21 @@
     font-size: var(--fs-caption);
     font-variant-numeric: tabular-nums;
   }
+  .reveal-panel {
+    display: grid;
+    gap: 16px;
+  }
+  .reveal-artist {
+    font-size: clamp(1.75rem, 4.5vw, 2.5rem);
+    line-height: 1.1;
+    font-variation-settings: "wght" 700;
+  }
   .result-line {
     display: flex;
-    align-items: center;
+    align-items: baseline;
+    justify-content: space-between;
     flex-wrap: wrap;
-    gap: 12px;
+    gap: 8px 16px;
     padding-top: 14px;
     border-top: 1px solid var(--border);
   }
