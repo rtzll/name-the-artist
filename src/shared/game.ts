@@ -24,6 +24,7 @@ export type Context = {
   >;
   startedAt: number;
   endsAt: number;
+  timedOut: boolean;
 };
 function emptyGame(): Context {
   return {
@@ -35,6 +36,7 @@ function emptyGame(): Context {
     answers: {},
     startedAt: 0,
     endsAt: 0,
+    timedOut: false,
   };
 }
 
@@ -98,6 +100,7 @@ export function makeGameMachine() {
             answers: {},
             startedAt: event.now,
             endsAt: event.now + ROUND_MS,
+            timedOut: false,
           },
         };
       },
@@ -121,7 +124,9 @@ export function makeGameMachine() {
         },
       },
       playing: {
-        after: { [ROUND_MS]: { target: "reveal" } },
+        after: {
+          [ROUND_MS]: { target: "reveal", context: { timedOut: true } },
+        },
         on: {
           START: () => undefined,
           ANSWER: ({ context, event }) => {
@@ -189,6 +194,7 @@ export function publicState(phase: string, context: Context) {
             artist: context.round.artist,
             title: context.round.title,
             answers: context.answers,
+            timedOut: context.timedOut,
           }
         : null,
   };

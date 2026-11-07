@@ -49,7 +49,9 @@ test("authoritative scoring: first answer wins, late answers fail, answers stay 
   expect(actor.getSnapshot().value).toBe("playing");
   clock.increment(1);
   expect(actor.getSnapshot().value).toBe("reveal");
-  expect(publicState("reveal", context).players[0].score).toBe(990);
+  const revealed = publicState("reveal", actor.getSnapshot().context);
+  expect(revealed.players[0].score).toBe(990);
+  expect(revealed.reveal?.timedOut).toBe(true);
   actor.stop();
 });
 test("solo answers reveal immediately, complete a game and reset the score", () => {
@@ -60,7 +62,9 @@ test("solo answers reveal immediately, complete a game and reset the score", () 
   actor.send({ type: "ANSWER", id: SOLO_ID, option: "Amber", now: 2000 });
   const result = actor.getSnapshot();
   expect(result.value).toBe("reveal");
-  expect(publicState("reveal", result.context).complete).toBe(true);
+  const revealed = publicState("reveal", result.context);
+  expect(revealed.complete).toBe(true);
+  expect(revealed.reveal?.timedOut).toBe(false);
   expect(result.context.players[SOLO_ID].score).toBe(990);
   actor.send({
     type: "START",
@@ -222,7 +226,10 @@ test("HTTP and real WebSocket clients: join, answer, reconnect; audio and librar
       headers: auth,
       body: "{}",
     });
-    expect((await revealed).state.reveal.artist).toBe(pickedArtist);
+    expect((await revealed).state.reveal).toMatchObject({
+      artist: pickedArtist,
+      timedOut: false,
+    });
     const second = await (await post("prepare")).json();
     expect(second.trackId).not.toBe(prep.trackId);
     expect((await post("start", { id: second.id })).status).toBe(200);

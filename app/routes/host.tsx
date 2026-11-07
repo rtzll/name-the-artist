@@ -8,8 +8,9 @@ import {
   Users,
 } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
-import { play } from "cuelume";
+import { play, setEnabled, unlock } from "cuelume";
 import { useRoom } from "../client";
+import { getRoundCue } from "../round-cue";
 import { Notice, OptionField, RoundPanel, Sleeve, Standings } from "../game-ui";
 import { Badge } from "../fluid/ui/badge";
 import { Button } from "../fluid/ui/button";
@@ -99,6 +100,7 @@ export default function Host() {
   const libraryTitle = useRef<HTMLHeadingElement>(null);
   const stopTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const skipped = useRef(new Set<string>());
+  const playingRound = useRef<string | undefined>(undefined);
   const {
     room,
     connected,
@@ -120,7 +122,9 @@ export default function Host() {
       history.replaceState(null, "", location.pathname);
     }
     setToken(host);
-    setSound(localStorage.getItem(interfaceSoundsKey) !== "off");
+    const enabled = localStorage.getItem(interfaceSoundsKey) !== "off";
+    setSound(enabled);
+    setEnabled(enabled);
   }, []);
 
   async function api<T = unknown>(path: string, body?: unknown): Promise<T> {
@@ -147,11 +151,21 @@ export default function Host() {
     if (token) void refresh().catch((err: Error) => setError(err.message));
   }, [token]);
   useEffect(() => {
-    if (!active) {
-      audio.current?.pause();
-      if (stopTimer.current) clearTimeout(stopTimer.current);
+    if (active) {
+      playingRound.current = room.round?.id;
+      return;
     }
-  }, [active]);
+
+    const finishedRound = playingRound.current;
+    if (!finishedRound) return;
+    playingRound.current = undefined;
+    audio.current?.pause();
+    if (stopTimer.current) clearTimeout(stopTimer.current);
+
+    if (room?.round?.id !== finishedRound) return;
+    const cue = getRoundCue(room.reveal, sound);
+    if (cue) play(cue, { volume: 0.25 });
+  }, [active, room, sound]);
   useEffect(
     () => () => {
       if (stopTimer.current) clearTimeout(stopTimer.current);
@@ -175,6 +189,7 @@ export default function Host() {
     }
   }
   function importMusic(path?: string, asOneArtist = false) {
+    if (sound) void unlock();
     return run("import", async () => {
       const result = await api<ImportResult>(path ? "import" : "folder", {
         asOneArtist,
@@ -198,6 +213,7 @@ export default function Host() {
     });
   }
   function configure(nextMode: GameMode) {
+    if (sound && nextMode === "solo") void unlock();
     return run(nextMode === "solo" ? "round" : "setup", async () => {
       await api("game", { mode: nextMode, roundLimit });
       skipped.current.clear();
@@ -215,6 +231,7 @@ export default function Host() {
     });
   }
   function startRound() {
+    if (sound) void unlock();
     return run("round", playRound);
   }
   async function playRound() {
@@ -540,6 +557,7 @@ export default function Host() {
                     onToggle={() => {
                       const enabled = !sound;
                       setSound(enabled);
+                      setEnabled(enabled);
                       localStorage.setItem(
                         interfaceSoundsKey,
                         enabled ? "on" : "off",
