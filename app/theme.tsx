@@ -1,6 +1,7 @@
 import { Moon, Sun } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Button } from "./fluid/ui/button";
+import { Tooltip } from "./fluid/ui/tooltip";
 
 const storageKey = "nta-theme";
 
@@ -31,17 +32,21 @@ export function ThemeToggle() {
   }
 
   return (
-    <Button
-      type="button"
-      size="icon"
-      variant="ghost"
-      className="min-h-11 min-w-11"
-      aria-label="Dark mode"
-      aria-pressed={dark}
-      title={dark ? "Switch to light mode" : "Switch to dark mode"}
-      onClick={toggleTheme}
+    <Tooltip
+      content={dark ? "Switch to light mode" : "Switch to dark mode"}
+      side="left"
     >
-      {dark ? <Sun aria-hidden /> : <Moon aria-hidden />}
-    </Button>
+      <Button
+        type="button"
+        size="icon"
+        variant="ghost"
+        className="min-h-11 min-w-11"
+        aria-label="Dark mode"
+        aria-pressed={dark}
+        onClick={toggleTheme}
+      >
+        {dark ? <Sun aria-hidden /> : <Moon aria-hidden />}
+      </Button>
+    </Tooltip>
   );
 }
