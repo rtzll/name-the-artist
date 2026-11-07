@@ -79,12 +79,14 @@ test("library indexes original nested paths, ignores symlinks, deduplicates and 
     await writeFile(join(album, "notes.txt"), "ignored");
     await symlink(album, join(collection, "linked"));
     lib = new Library(join(root, "db"));
-    await lib.import([collection]);
+    await lib.import([collection], true);
+    const initial = lib.all()[0];
+    expect(initial.artist).toBe("Collection");
     await lib.import([collection]);
     expect(lib.all()).toHaveLength(1);
-    expect(lib.all()[0].artist).toBe("Artist A");
-    expect(lib.all()[0].path).toBe(await realpath(join(album, "song.mp3")));
-    await lib.import([join(collection, "Artist A")], "artists");
+    expect(lib.all()[0]).toEqual({ ...initial, artist: "Artist A" });
+    expect(initial.path).toBe(await realpath(join(album, "song.mp3")));
+    await lib.import([join(collection, "Artist A")], true);
     expect(lib.all()).toHaveLength(1);
     expect(lib.all()[0].artist).toBe("Artist A");
     lib.close();

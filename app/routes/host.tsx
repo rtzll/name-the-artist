@@ -84,7 +84,6 @@ export default function Host() {
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-  const [layout, setLayout] = useState("collection");
   const [roundLimit, setRoundLimit] = useState(5);
   const [address, setAddress] = useState("");
   const [sound, setSound] = useState(true);
@@ -167,10 +166,10 @@ export default function Host() {
       setBusy("");
     }
   }
-  function importMusic(path?: string) {
+  function importMusic(path?: string, asOneArtist = false) {
     return run("import", async () => {
       const result = await api<ImportResult>(path ? "import" : "folder", {
-        layout,
+        asOneArtist,
         paths: path ? [path] : undefined,
       });
       if (result.cancelled) return;
@@ -347,20 +346,6 @@ export default function Host() {
                       </div>
                     </div>
                   )}
-                  <OptionField
-                    id="layout"
-                    label="Folder structure"
-                    value={layout}
-                    onChange={setLayout}
-                    disabled={!!busy}
-                    options={[
-                      {
-                        value: "collection",
-                        label: "Collection of artist folders",
-                      },
-                      { value: "artists", label: "Individual artist folders" },
-                    ]}
-                  />
                   {info.nativeDialog ? (
                     <Button
                       variant={canPlay ? "secondary" : "primary"}
@@ -428,6 +413,19 @@ export default function Host() {
                             {tracks.length} tracks from {artistCount} artists
                           </DialogDescription>
                         </DialogHeader>
+                        {info.nativeDialog && (
+                          <DialogClose asChild>
+                            <Button
+                              type="button"
+                              variant="secondary"
+                              leadingIcon={FolderOpen}
+                              disabled={!!busy}
+                              onClick={() => void importMusic(undefined, true)}
+                            >
+                              Import as one artist
+                            </Button>
+                          </DialogClose>
+                        )}
                         <Table aria-label="Library tracks" className="w-full">
                           <TableHeader>
                             <TableRow>

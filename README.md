@@ -17,9 +17,11 @@ bun run dev
 
 ## Play
 
-1. Choose **Choose folders**. Pick a collection with one folder per artist, or
-   change **Folder structure** to select individual artist folders. Artist
-   folders can contain nested albums. Add at least two artists.
+1. Use **Choose folders** to add artist folders or a collection with one
+   folder per artist. An artist folder with tracks at its top level can also
+   contain nested albums. If an artist folder contains only album folders, you
+   can group them under that artist using **Browse tracks** → **Import as one
+   artist**. Add at least two artists.
 2. Pick a round count and choose **Play solo** or **Host on Wi-Fi**.
 3. For a Wi-Fi game, have players join the same trusted local network and scan
    the QR code. Wait until everyone connects before starting the first round.

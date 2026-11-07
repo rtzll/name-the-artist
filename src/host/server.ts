@@ -175,7 +175,7 @@ export async function startHost(options: {
               const paths = await options.chooseFolder();
               const result = await library.import(
                 paths,
-                body.layout === "artists" ? "artists" : "collection",
+                body.asOneArtist === true || body.layout === "artists",
               );
               return json({ ...result, cancelled: paths.length === 0 });
             } finally {
@@ -197,7 +197,7 @@ export async function startHost(options: {
               return json(
                 await library.import(
                   body.paths,
-                  body.layout === "artists" ? "artists" : "collection",
+                  body.asOneArtist === true || body.layout === "artists",
                 ),
               );
             } finally {

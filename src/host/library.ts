@@ -36,10 +36,7 @@ export class Library {
       | Track
       | undefined;
   }
-  async import(
-    paths: string[],
-    layout: "collection" | "artists" = "collection",
-  ) {
+  async import(paths: string[], asOneArtist = false) {
     let added = 0;
     const errors: string[] = [];
     const add = (path: string, artist: string) => {
@@ -47,7 +44,11 @@ export class Library {
       if (!formats.has(format)) return;
       const id = createHash("sha256").update(path).digest("hex").slice(0, 24);
       this.db
-        .query("INSERT OR IGNORE INTO tracks VALUES (?,?,?,?,?)")
+        .query(
+          `INSERT INTO tracks VALUES (?,?,?,?,?)
+           ON CONFLICT(path) DO UPDATE SET artist = excluded.artist
+           WHERE tracks.artist <> excluded.artist`,
+        )
         .run(id, artist, basename(path, extname(path)), path, format.slice(1));
       added++;
     };
@@ -71,16 +72,16 @@ export class Library {
           continue;
         }
         if (!s.isDirectory()) continue;
-        const entries = await readdir(path, { withFileTypes: true });
+        const entries = (await readdir(path, { withFileTypes: true })).filter(
+          (entry) => !entry.name.startsWith("."),
+        );
         const directTracks = entries.some(
           (e) => e.isFile() && formats.has(extname(e.name).toLowerCase()),
         );
-        if (directTracks || layout === "artists")
-          await walk(path, basename(path));
+        if (asOneArtist || directTracks) await walk(path, basename(path));
         else
           for (const e of entries)
-            if (e.isDirectory() && !e.name.startsWith("."))
-              await walk(join(path, e.name), e.name);
+            if (e.isDirectory()) await walk(join(path, e.name), e.name);
       } catch (error) {
         errors.push(
           `${input}: ${error instanceof Error ? error.message : error}`,
