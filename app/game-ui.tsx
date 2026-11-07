@@ -3,7 +3,7 @@ import { Check, Headphones } from "lucide-react";
 import { motion } from "motion/react";
 import { spring } from "./fluid/lib/springs";
 import { Badge } from "./fluid/ui/badge";
-import { Banner, BannerDescription } from "./fluid/ui/banner";
+import { Banner, BannerTitle } from "./fluid/ui/banner";
 import { Button } from "./fluid/ui/button";
 import { Card, CardContent } from "./fluid/ui/card";
 import { Field, FieldDescription, FieldLabel } from "./fluid/ui/field";
@@ -65,10 +65,11 @@ export function Notice({
       status={status}
       role={status === "error" ? "alert" : "status"}
       dismissible={dismissible}
+      className="items-start"
     >
-      <BannerDescription className="whitespace-pre-line wrap-anywhere">
+      <BannerTitle className="whitespace-pre-line wrap-anywhere">
         {children}
-      </BannerDescription>
+      </BannerTitle>
     </Banner>
   );
 }
