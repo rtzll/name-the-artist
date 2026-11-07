@@ -12,6 +12,7 @@
     "package": "bun run prepare:desktop && bun run build:web && electrobun build --env=stable",
     "start": "electrobun dev",
     "dev": "bun run build && bun run start",
+    "dev:hmr": "bun --conditions=development scripts/dev-hmr.ts",
     "test": "bun test tests",
     "typecheck": "react-router typegen && tsc --noEmit",
     "fixtures": "bun scripts/fixtures.ts",

@@ -68,9 +68,12 @@ ApplicationMenu.setApplicationMenu([
     ],
   },
 ]);
+const windowUrl = new URL(host.hostUrl);
+if (diagnostics && process.env.NTA_HMR_WINDOW_PORT)
+  windowUrl.port = process.env.NTA_HMR_WINDOW_PORT;
 const mainWindow = new BrowserWindow({
   title: "Name the Artist",
-  url: host.hostUrl,
+  url: windowUrl.href,
   frame: { x: 110, y: 70, width: 1160, height: 660 },
   renderer: "native",
 });
