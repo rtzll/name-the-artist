@@ -54,6 +54,9 @@ type LibraryInfo = {
 type ImportResult = { scanned: number; errors: string[]; cancelled?: boolean };
 type PreparedRound = { id: string; trackId: string };
 
+// Start with sounds on for installs that carried forward the original off setting.
+const interfaceSoundsKey = "nta-interface-sounds";
+
 function waitForMedia(audio: HTMLAudioElement, event: string) {
   return new Promise<void>((resolve, reject) => {
     function cleanup() {
@@ -117,7 +120,7 @@ export default function Host() {
       history.replaceState(null, "", location.pathname);
     }
     setToken(host);
-    setSound(localStorage.getItem("nta-sound") !== "off");
+    setSound(localStorage.getItem(interfaceSoundsKey) !== "off");
   }, []);
 
   async function api<T = unknown>(path: string, body?: unknown): Promise<T> {
@@ -530,7 +533,10 @@ export default function Host() {
                     onToggle={() => {
                       const enabled = !sound;
                       setSound(enabled);
-                      localStorage.setItem("nta-sound", enabled ? "on" : "off");
+                      localStorage.setItem(
+                        interfaceSoundsKey,
+                        enabled ? "on" : "off",
+                      );
                       if (enabled) play("tap", { volume: 0.25 });
                     }}
                   />
