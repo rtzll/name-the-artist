@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import { ROUND_MS } from "../../src/shared/game";
 import { readLevels } from "./audio";
+import { createCards, createGlass, measureCards } from "./glass";
 import { createFollower, orbColor } from "./ramp";
 
 // A sphere of points behind the host screen that follows the clip: bass swells
@@ -150,14 +151,20 @@ export function ParticleOrb({
     gl.useProgram(program);
 
     const count = matchMedia("(max-width: 640px)").matches ? 8000 : 16000;
-    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+    const points = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, points);
     gl.bufferData(gl.ARRAY_BUFFER, spherePoints(count), gl.STATIC_DRAW);
     const dir = gl.getAttribLocation(program, "aDir");
     const seed = gl.getAttribLocation(program, "aSeed");
-    gl.enableVertexAttribArray(dir);
-    gl.vertexAttribPointer(dir, 3, gl.FLOAT, false, 16, 0);
-    gl.enableVertexAttribArray(seed);
-    gl.vertexAttribPointer(seed, 1, gl.FLOAT, false, 16, 12);
+    // The glass pass binds its own program and buffer, so rebind every frame.
+    const usePoints = () => {
+      gl.useProgram(program);
+      gl.bindBuffer(gl.ARRAY_BUFFER, points);
+      gl.enableVertexAttribArray(dir);
+      gl.vertexAttribPointer(dir, 3, gl.FLOAT, false, 16, 0);
+      gl.enableVertexAttribArray(seed);
+      gl.vertexAttribPointer(seed, 1, gl.FLOAT, false, 16, 12);
+    };
     const at = (name: string) => gl.getUniformLocation(program, name);
     const u = {
       time: at("uTime"),
@@ -171,6 +178,10 @@ export function ParticleOrb({
       color: at("uColor"),
     };
     gl.enable(gl.BLEND);
+    const glass = createGlass(gl);
+    const cards = createCards();
+    // The cards' CSS drops its own frost once this is set (see style.css).
+    if (glass) frame.dataset.glass = "";
 
     let ratio = 1;
     const resize = () => {
@@ -178,6 +189,7 @@ export function ParticleOrb({
       element.width = Math.max(1, Math.round(element.clientWidth * ratio));
       element.height = Math.max(1, Math.round(element.clientHeight * ratio));
       gl.viewport(0, 0, element.width, element.height);
+      glass?.resize(element.width, element.height);
     };
     resize();
     const observer = new ResizeObserver(resize);
@@ -230,6 +242,8 @@ export function ParticleOrb({
       else gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
       const tone = dark ? 1 : 0.8;
       const size = Math.min(element.width, element.height) * 0.36;
+      if (glass) glass.begin();
+      usePoints();
       gl.clearColor(0, 0, 0, 0);
       gl.clear(gl.COLOR_BUFFER_BIT);
       gl.uniform1f(u.time, motion.matches ? 0 : now / 1000);
@@ -246,6 +260,11 @@ export function ParticleOrb({
       gl.uniform2f(u.rot, spin, 0.35 + Math.sin(now / 5000) * 0.15 * calm);
       gl.uniform3f(u.color, r * tone, g * tone, b * tone);
       gl.drawArrays(gl.POINTS, 0, count);
+      if (glass) {
+        const root = frame.parentElement ?? document;
+        measureCards(root, ratio, element.height, cards);
+        glass.finish(cards, ratio, dark ? 0.22 : 0.5);
+      }
 
       frame.style.setProperty(
         "--orb-glow",
@@ -272,6 +291,8 @@ export function ParticleOrb({
       live.current.wake = () => {};
       cancelAnimationFrame(request);
       observer.disconnect();
+      glass?.dispose();
+      delete frame.dataset.glass;
       gl.getExtension("WEBGL_lose_context")?.loseContext();
       element.remove();
     };
