@@ -3,8 +3,9 @@ import { ROUND_MS } from "../../src/shared/game";
 import { readLevels } from "./audio";
 import { createFollower, orbColor } from "./ramp";
 
-// A sphere of points that follows the clip: bass swells it, vocals ripple it,
-// highs make it shimmer. Its colour runs from cool blue to red as the round ends.
+// A sphere of points behind the host screen that follows the clip: bass swells
+// it, vocals ripple it, highs make it shimmer. Its colour runs from cool blue to
+// red as the round ends. It sits under the cards as ambient light, not content.
 
 const vertexShader = `
 precision highp float;
@@ -96,35 +97,59 @@ function spherePoints(count: number) {
   return data;
 }
 
+
 export function ParticleOrb({
+  playing,
   endsAt,
   offset,
 }: {
+  playing: boolean;
   endsAt: number;
   offset: number;
 }) {
-  const stage = useRef<HTMLDivElement>(null);
-  const canvas = useRef<HTMLCanvasElement>(null);
+  const layer = useRef<HTMLDivElement>(null);
   const clock = useRef({ endsAt, offset });
   clock.current = { endsAt, offset };
+  const live = useRef({ playing, wake: () => {} });
+  live.current.playing = playing;
 
   useEffect(() => {
-    const element = canvas.current;
-    const frame = stage.current;
-    const gl = element?.getContext("webgl", { antialias: false });
-    if (!element || !frame || !gl) return;
+    if (playing) live.current.wake();
+  }, [playing]);
+
+  useEffect(() => {
+    const frame = layer.current;
+    if (!frame) return;
+    // A fresh canvas per mount: React's dev double-mount would otherwise reuse a
+    // context the first cleanup already released.
+    const element = document.createElement("canvas");
+    frame.append(element);
+    const gl = element.getContext("webgl", {
+      antialias: false,
+      premultipliedAlpha: true,
+    });
+    if (!gl) {
+      element.remove();
+      return;
+    }
 
     const vs = compile(gl, gl.VERTEX_SHADER, vertexShader);
     const fs = compile(gl, gl.FRAGMENT_SHADER, fragmentShader);
     const program = gl.createProgram();
-    if (!vs || !fs || !program) return;
+    if (!vs || !fs || !program) {
+      element.remove();
+      return;
+    }
     gl.attachShader(program, vs);
     gl.attachShader(program, fs);
     gl.linkProgram(program);
-    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) return;
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+      element.remove();
+      return;
+    }
     gl.useProgram(program);
 
-    const count = matchMedia("(max-width: 640px)").matches ? 8000 : 14000;
+    const count = matchMedia("(max-width: 640px)").matches ? 8000 : 16000;
     gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
     gl.bufferData(gl.ARRAY_BUFFER, spherePoints(count), gl.STATIC_DRAW);
     const dir = gl.getAttribLocation(program, "aDir");
@@ -146,7 +171,6 @@ export function ParticleOrb({
       color: at("uColor"),
     };
     gl.enable(gl.BLEND);
-    gl.blendFunc(gl.ONE, gl.ONE); // additive: overlapping points glow
 
     let ratio = 1;
     const resize = () => {
@@ -168,17 +192,23 @@ export function ParticleOrb({
     let high = 0;
     let spin = 0;
     let last = performance.now();
+    let stoppedAt = 0;
     let request = 0;
 
     const draw = (now: number) => {
+      request = 0;
       const dt = Math.min(0.05, (now - last) / 1000);
       last = now;
+      const { playing } = live.current;
       const remaining = Math.max(
         0,
-        Math.min(ROUND_MS, clock.current.endsAt - Date.now() - clock.current.offset),
+        Math.min(
+          ROUND_MS,
+          clock.current.endsAt - Date.now() - clock.current.offset,
+        ),
       );
       const progress = 1 - remaining / ROUND_MS;
-      const levels = remaining > 0 ? readLevels() : null;
+      const levels = playing && remaining > 0 ? readLevels() : null;
       if (levels) {
         bass = bassLevel(levels.bass);
         mid = midLevel(levels.mid);
@@ -190,9 +220,15 @@ export function ParticleOrb({
       }
       const calm = motion.matches ? 0.3 : 1;
       const urgency = Math.max(0, (progress - 0.5) / 0.5);
-      if (!motion.matches) spin += dt * (0.12 + urgency * 0.35 + bass * 0.15);
+      if (!motion.matches) spin += dt * (0.08 + urgency * 0.25 + bass * 0.1);
       const [r, g, b] = orbColor(progress);
+      const dark = document.documentElement.classList.contains("dark");
 
+      // Additive light on a dark page; ordinary paint on a light one, where
+      // added light would wash out to white.
+      if (dark) gl.blendFunc(gl.ONE, gl.ONE);
+      else gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+      const tone = dark ? 1 : 0.8;
       const size = Math.min(element.width, element.height) * 0.36;
       gl.clearColor(0, 0, 0, 0);
       gl.clear(gl.COLOR_BUFFER_BIT);
@@ -201,31 +237,52 @@ export function ParticleOrb({
       gl.uniform1f(u.mid, mid * calm);
       gl.uniform1f(u.high, high * calm);
       gl.uniform1f(u.urgency, urgency * calm);
-      gl.uniform1f(u.px, 1.4 * ratio);
-      gl.uniform2f(u.scale, (size / element.width) * 2, (size / element.height) * 2);
+      gl.uniform1f(u.px, 1.5 * ratio);
+      gl.uniform2f(
+        u.scale,
+        (size / element.width) * 2,
+        (size / element.height) * 2,
+      );
       gl.uniform2f(u.rot, spin, 0.35 + Math.sin(now / 5000) * 0.15 * calm);
-      gl.uniform3f(u.color, r, g, b);
+      gl.uniform3f(u.color, r * tone, g * tone, b * tone);
       gl.drawArrays(gl.POINTS, 0, count);
 
       frame.style.setProperty(
         "--orb-glow",
         `${Math.round(r * 255)} ${Math.round(g * 255)} ${Math.round(b * 255)}`,
       );
-      frame.style.setProperty("--orb-energy", (0.55 + bass * 0.6).toFixed(3));
+      frame.style.setProperty("--orb-energy", (0.5 + bass * 0.5).toFixed(3));
+
+      // Between rounds, draw on until the layer has faded out, then rest.
+      if (playing) stoppedAt = 0;
+      else stoppedAt ||= now;
+      if (playing || now - stoppedAt < 1200)
+        request = requestAnimationFrame(draw);
+    };
+    const wake = () => {
+      if (request) return;
+      last = performance.now();
+      stoppedAt = 0;
       request = requestAnimationFrame(draw);
     };
-    request = requestAnimationFrame(draw);
+    live.current.wake = wake;
+    wake();
 
     return () => {
+      live.current.wake = () => {};
       cancelAnimationFrame(request);
       observer.disconnect();
       gl.getExtension("WEBGL_lose_context")?.loseContext();
+      element.remove();
     };
   }, []);
 
   return (
-    <div className="round-orb" ref={stage} aria-hidden="true">
-      <canvas ref={canvas} />
-    </div>
+    <div
+      className="round-orb"
+      ref={layer}
+      data-playing={playing || undefined}
+      aria-hidden="true"
+    />
   );
 }

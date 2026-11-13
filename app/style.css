@@ -305,15 +305,23 @@
     display: grid;
     gap: 16px;
   }
-  /* A dark stage in both themes: the orb's points add light, so they need a dark ground. */
+  /* Ambient light behind the host screen while a clip plays. It sits under the
+     cards, fades in with the round and out at the reveal. */
   .round-orb {
     --orb-glow: 76 214 255;
-    --orb-energy: 0.55;
-    position: relative;
-    height: clamp(180px, 30vh, 280px);
-    border-radius: 12px;
-    overflow: hidden;
-    background: #05070b;
+    --orb-energy: 0.5;
+    position: fixed;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 900ms ease;
+  }
+  .round-orb[data-playing] {
+    opacity: 0.65;
+  }
+  :root:not(.dark) .round-orb[data-playing] {
+    opacity: 0.75;
   }
   .round-orb::before {
     content: "";
@@ -322,9 +330,9 @@
     opacity: var(--orb-energy);
     background: radial-gradient(
       circle at 50% 50%,
-      rgb(var(--orb-glow) / 0.22) 0,
-      rgb(var(--orb-glow) / 0.06) 24%,
-      transparent 50%
+      rgb(var(--orb-glow) / 0.16) 0,
+      rgb(var(--orb-glow) / 0.05) 30%,
+      transparent 60%
     );
   }
   .round-orb canvas {
@@ -332,6 +340,21 @@
     inset: 0;
     width: 100%;
     height: 100%;
+  }
+  /* Cards turn to frosted glass during a round, so the orb glows through softly. */
+  .host-app [data-slot="card"]:not(.sleeve) {
+    transition: background-color 900ms ease;
+  }
+  .host-app[data-orb] [data-slot="card"]:not(.sleeve) {
+    background: color-mix(in srgb, var(--card) 72%, transparent);
+    -webkit-backdrop-filter: blur(18px);
+    backdrop-filter: blur(18px);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .round-orb,
+    .host-app [data-slot="card"]:not(.sleeve) {
+      transition: none;
+    }
   }
 
   .round-clock {

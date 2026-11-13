@@ -307,8 +307,19 @@ export default function Host() {
   );
 
   return (
-    <main className="host-app" data-game-mode={mode ?? undefined}>
+    <main
+      className="host-app"
+      data-game-mode={mode ?? undefined}
+      data-orb={active || undefined}
+    >
       <audio ref={audio} preload="auto" />
+      {mode && room && (
+        <ParticleOrb
+          playing={active}
+          endsAt={room.endsAt}
+          offset={offset.current}
+        />
+      )}
       <div className="app-frame workspace">
         {error || roomError ? (
           <Notice status="error">{error || roomError}</Notice>
@@ -752,12 +763,6 @@ export default function Host() {
                         offset={offset.current}
                         locked={locked}
                         answer={answer}
-                        visual={
-                          <ParticleOrb
-                            endsAt={room.endsAt}
-                            offset={offset.current}
-                          />
-                        }
                       />
                     </CardContent>
                     {room.complete && mode === "solo" ? (

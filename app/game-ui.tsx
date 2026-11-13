@@ -114,7 +114,6 @@ export function RoundPanel({
   offset,
   locked,
   answer,
-  visual,
 }: {
   room: Room;
   playerId?: string;
@@ -122,8 +121,6 @@ export function RoundPanel({
   offset: number;
   locked: string;
   answer: (option: string) => void;
-  /** Shown under the title while the clip plays. */
-  visual?: ReactNode;
 }) {
   const player = room.players.find((entry) => entry.id === playerId);
   const options = room.round?.options;
@@ -181,7 +178,6 @@ export function RoundPanel({
           </Badge>
         </div>
         <h2 className="display-title">Who’s playing?</h2>
-        {visual}
         <RoundClock endsAt={room.endsAt} offset={offset} />
         {player ? (
           <>
