@@ -13,6 +13,8 @@ import { useRoom } from "../client";
 import { reportHostFailure, requestHost } from "../host-api";
 import { handleNextRoundKey } from "../next-round-shortcut";
 import { getRoundCue } from "../round-cue";
+import { attachOrbAudio } from "../orb/audio";
+import { ParticleOrb } from "../orb/particle-orb";
 import { Notice, OptionField, RoundPanel, Sleeve, Standings } from "../game-ui";
 import { Badge } from "../fluid/ui/badge";
 import { Button } from "../fluid/ui/button";
@@ -217,6 +219,7 @@ export default function Host() {
   }
   function configure(nextMode: GameMode) {
     if (sound && nextMode === "solo") void unlock();
+    if (nextMode === "solo" && audio.current) attachOrbAudio(audio.current);
     return run(nextMode === "solo" ? "round" : "setup", async () => {
       await api("game", { mode: nextMode, roundLimit });
       skipped.current.clear();
@@ -235,6 +238,8 @@ export default function Host() {
   }
   function startRound() {
     if (sound) void unlock();
+    // Inside the click, so the audio context is allowed to start.
+    if (audio.current) attachOrbAudio(audio.current);
     return run("round", playRound);
   }
   async function playRound() {
@@ -747,6 +752,12 @@ export default function Host() {
                         offset={offset.current}
                         locked={locked}
                         answer={answer}
+                        visual={
+                          <ParticleOrb
+                            endsAt={room.endsAt}
+                            offset={offset.current}
+                          />
+                        }
                       />
                     </CardContent>
                     {room.complete && mode === "solo" ? (
