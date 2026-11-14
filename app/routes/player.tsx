@@ -13,6 +13,7 @@ import {
   CardTitle,
 } from "../fluid/ui/card";
 import { Field, FieldLabel } from "../fluid/ui/field";
+import { ParticleOrb } from "../orb/particle-orb";
 
 export default function Player() {
   const [invite, setInvite] = useState("");
@@ -63,6 +64,12 @@ export default function Player() {
   const me = room?.players.find((player) => player.id === session?.id);
   return (
     <main className="player-app">
+      {/* No music plays here, so the orb follows only the round's clock. */}
+      <ParticleOrb
+        playing={room?.phase === "playing"}
+        endsAt={room?.endsAt ?? 0}
+        offset={offset.current}
+      />
       <div className="player-frame card-stack">
         {(error || roomError) && (
           <Notice status="error">{error || roomError}</Notice>

@@ -64,6 +64,7 @@
   .result-verdict {
     font-size: var(--fs-title);
     line-height: var(--lh-title);
+    letter-spacing: -0.005em;
     font-variation-settings: "wght" 620;
   }
   .workspace-grid {
@@ -96,6 +97,7 @@
   .display-title {
     font-size: var(--fs-display);
     line-height: var(--lh-display);
+    letter-spacing: -0.015em;
     font-variation-settings:
       "wght" 700,
       "opsz" 25;
@@ -166,6 +168,7 @@
     max-width: 11ch;
     font-size: clamp(2.65rem, 5.2vw, 4.5rem);
     line-height: 1.04;
+    letter-spacing: -0.03em;
     font-variation-settings:
       "wght" 700,
       "opsz" 25;
@@ -242,6 +245,19 @@
   .sleeve-compact {
     min-height: 204px;
   }
+  /* Where the orb rests inside the sleeve, clear of the title. */
+  .orb-seat {
+    position: absolute;
+    top: 50%;
+    right: 7%;
+    width: min(44%, 340px);
+    aspect-ratio: 1;
+    transform: translateY(-50%);
+  }
+  .sleeve-compact .orb-seat {
+    right: 5%;
+    width: min(40%, 170px);
+  }
   .sleeve-compact .sleeve-title {
     max-width: 16ch;
     font-size: clamp(2rem, 7.2vw, 3.1rem);
@@ -271,6 +287,7 @@
   .library-counts strong {
     font-size: var(--fs-display);
     line-height: var(--lh-display);
+    letter-spacing: -0.02em;
     font-variation-settings:
       "wght" 700,
       "opsz" 25;
@@ -305,23 +322,46 @@
     display: grid;
     gap: 16px;
   }
-  /* Ambient light behind the host screen while a clip plays. It sits under the
-     cards, fades in with the round and out at the reveal. */
+  /* ── Glass over light ─────────────────────────────────────────────────
+     One material for the whole app. The orb is its only light source, on
+     every screen; every surface is glass over it. The orb's canvas draws the
+     glass itself (frost, rim bend, highlight, see app/orb/glass.ts), so a
+     card here is only a tint and an edge. Structure (cards) is the heavier
+     glass; things you press stay lighter and ring-edged. Without WebGL there
+     is no orb and no data-glass, and the app keeps its solid surfaces. */
+  :root {
+    --glass-tint: color-mix(in srgb, var(--card) 58%, transparent);
+    --glass-edge:
+      inset 0 1px 0 rgb(255 255 255 / 0.85), inset 0 0 0 1px rgb(0 0 0 / 0.05);
+    --glass-ring: rgb(0 0 0 / 0.1);
+  }
+  :root.dark {
+    --glass-tint: color-mix(in srgb, var(--card) 32%, transparent);
+    --glass-edge:
+      inset 0 1px 0 rgb(255 255 255 / 0.1), inset 0 0 0 1px rgb(255 255 255 / 0.05);
+    --glass-ring: rgb(255 255 255 / 0.1);
+  }
+
+  /* The light source. Dim and cool between rounds, brighter while a clip plays. */
   .round-orb {
-    --orb-glow: 76 214 255;
     --orb-energy: 0.5;
+    --orb-x: 50%;
+    --orb-y: 50%;
     position: fixed;
     inset: 0;
     z-index: -1;
     pointer-events: none;
-    opacity: 0;
+    opacity: 0.6;
     transition: opacity 900ms ease;
   }
   .round-orb[data-playing] {
-    opacity: 0.65;
+    opacity: 0.7;
+  }
+  :root:not(.dark) .round-orb {
+    opacity: 0.8;
   }
   :root:not(.dark) .round-orb[data-playing] {
-    opacity: 0.75;
+    opacity: 1;
   }
   .round-orb::before {
     content: "";
@@ -329,10 +369,10 @@
     inset: 0;
     opacity: var(--orb-energy);
     background: radial-gradient(
-      circle at 50% 50%,
-      rgb(var(--orb-glow) / 0.16) 0,
-      rgb(var(--orb-glow) / 0.05) 30%,
-      transparent 60%
+      circle at var(--orb-x) var(--orb-y),
+      rgb(var(--orb-glow, 76 214 255) / 0.16) 0,
+      rgb(var(--orb-glow, 76 214 255) / 0.05) 22vmin,
+      transparent 45vmin
     );
   }
   .round-orb canvas {
@@ -341,39 +381,48 @@
     width: 100%;
     height: 100%;
   }
-  /* Cards turn to frosted glass during a round, so the orb glows through softly. */
-  .host-app [data-slot="card"]:not(.sleeve) {
-    transition: background-color 900ms ease;
+
+  :is(.host-app, .player-app):has(> .round-orb[data-glass]) {
+    /* Vibrancy: grey text over moving light reads better a step stronger. */
+    --muted-foreground: color-mix(in srgb, #a3a3a3 75%, var(--foreground));
+    /* Rings and dividers catch light rather than sit as grey lines. */
+    --border: var(--glass-ring);
   }
-  .host-app[data-orb] [data-slot="card"]:not(.sleeve) {
-    background: color-mix(in srgb, var(--card) 72%, transparent);
-    -webkit-backdrop-filter: blur(18px);
-    backdrop-filter: blur(18px);
+  :root:not(.dark) :is(.host-app, .player-app):has(> .round-orb[data-glass]) {
+    --muted-foreground: color-mix(in srgb, #737373 80%, var(--foreground));
   }
-  /* With the orb's glass pass running, the canvas already frosts and bends the
-     light under each card, so the card itself is only a tint and an edge. */
-  .host-app:has(> .round-orb[data-glass][data-playing])
-    [data-slot="card"]:not(.sleeve) {
-    background: color-mix(in srgb, var(--card) 32%, transparent);
-    -webkit-backdrop-filter: none;
-    backdrop-filter: none;
-    box-shadow:
-      inset 0 1px 0 rgb(255 255 255 / 0.1),
-      inset 0 0 0 1px rgb(255 255 255 / 0.05),
-      var(--shadow-1);
+  :is(.host-app, .player-app):has(> .round-orb[data-glass]) [data-slot="card"] {
+    background: var(--glass-tint);
+    box-shadow: var(--glass-edge), var(--shadow-1);
   }
-  :root:not(.dark)
-    .host-app:has(> .round-orb[data-glass][data-playing])
-    [data-slot="card"]:not(.sleeve) {
-    background: color-mix(in srgb, var(--card) 60%, transparent);
-    box-shadow:
-      inset 0 1px 0 rgb(255 255 255 / 0.8),
-      inset 0 0 0 1px rgb(0 0 0 / 0.05),
-      var(--shadow-1);
+  /* The sleeve is the same glass; the orb takes the record's place. */
+  :is(.host-app, .player-app):has(> .round-orb[data-glass]) .sleeve {
+    --sleeve-background: var(--glass-tint);
+    border-color: transparent;
+  }
+  :is(.host-app, .player-app):has(> .round-orb[data-glass]) .sleeve-art {
+    background: none;
+  }
+  :is(.host-app, .player-app):has(> .round-orb[data-glass]) .record {
+    visibility: hidden;
+  }
+
+  /* Solid surfaces for anyone who asked for less transparency or more contrast. */
+  @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+    :is(.host-app, .player-app):has(> .round-orb[data-glass]) [data-slot="card"] {
+      background: var(--card);
+    }
+    :is(.host-app, .player-app):has(> .round-orb[data-glass]) .sleeve {
+      --sleeve-background: var(--card);
+    }
+  }
+  @media (prefers-contrast: more) {
+    :is(.host-app, .player-app):has(> .round-orb[data-glass]) {
+      --border: color-mix(in srgb, var(--foreground) 35%, transparent);
+    }
   }
   @media (prefers-reduced-motion: reduce) {
-    .round-orb,
-    .host-app [data-slot="card"]:not(.sleeve) {
+    .round-orb {
       transition: none;
     }
   }
@@ -397,14 +446,18 @@
     border: 0;
     border-radius: 99px;
     background: var(--muted);
-    accent-color: var(--fluid-accent);
+    accent-color: rgb(var(--orb-glow, 107 151 255));
   }
   .round-clock progress::-webkit-progress-bar {
     background: var(--muted);
     border-radius: 99px;
   }
   .round-clock progress::-webkit-progress-value {
-    background: var(--fluid-accent);
+    background: rgb(var(--orb-glow, 107 151 255));
+    border-radius: 99px;
+  }
+  .round-clock progress::-moz-progress-bar {
+    background: rgb(var(--orb-glow, 107 151 255));
     border-radius: 99px;
   }
   .answer-grid {
@@ -435,6 +488,7 @@
   .reveal-artist {
     font-size: clamp(1.75rem, 4.5vw, 2.5rem);
     line-height: 1.1;
+    letter-spacing: -0.02em;
     font-variation-settings: "wght" 700;
   }
   .result-line {
@@ -502,4 +556,38 @@
 }
 .player-app .answer-grid .answer {
   font-size: 16px;
+}
+
+/* Dialogs float above the glass page as a thicker pane of the same glass,
+   over a dimming scrim (they are modal). Unlayered, to sit over the surface
+   utility classes Fluid gives them. */
+.dark [role="dialog"][data-state] {
+  background: color-mix(in srgb, var(--surface-4) 70%, transparent);
+  -webkit-backdrop-filter: blur(30px) saturate(150%);
+  backdrop-filter: blur(30px) saturate(150%);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.1),
+    inset 0 0 0 1px rgb(255 255 255 / 0.06),
+    0 24px 60px -12px rgb(0 0 0 / 0.6);
+}
+:root:not(.dark) [role="dialog"][data-state] {
+  background: color-mix(in srgb, var(--surface-3) 75%, transparent);
+  -webkit-backdrop-filter: blur(30px) saturate(160%);
+  backdrop-filter: blur(30px) saturate(160%);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.9),
+    inset 0 0 0 1px rgb(0 0 0 / 0.06),
+    0 24px 60px -12px rgb(0 0 0 / 0.25);
+}
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  [role="dialog"][data-state] {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+  .dark [role="dialog"][data-state] {
+    background: var(--surface-4);
+  }
+  :root:not(.dark) [role="dialog"][data-state] {
+    background: var(--surface-3);
+  }
 }

@@ -181,9 +181,7 @@ export function measureCards(
   cards: Cards,
 ) {
   cards.count = 0;
-  for (const card of root.querySelectorAll<HTMLElement>(
-    '[data-slot="card"]:not(.sleeve)',
-  )) {
+  for (const card of root.querySelectorAll<HTMLElement>('[data-slot="card"]')) {
     if (cards.count === MAX_CARDS) break;
     const box = card.getBoundingClientRect();
     if (box.width < 1 || box.height < 1) continue;

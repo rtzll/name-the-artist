@@ -82,6 +82,31 @@ export function orbColor(progress: number): Rgb {
 }
 
 /**
+ * A critically damped spring (no overshoot) that settles in about `response`
+ * seconds. It starts at its first target and carries its velocity when the
+ * target moves, so a change of screen mid-glide never jumps.
+ */
+export function createSpring(response: number) {
+  const omega = (2 * Math.PI) / response;
+  let value: number | undefined;
+  let velocity = 0;
+  return (target: number, dt: number, instant = false) => {
+    if (value === undefined || instant) {
+      value = target;
+      velocity = 0;
+      return value;
+    }
+    const steps = 4;
+    const h = dt / steps;
+    for (let i = 0; i < steps; i++) {
+      velocity += (omega * omega * (target - value) - 2 * omega * velocity) * h;
+      value += velocity * h;
+    }
+    return value;
+  };
+}
+
+/**
  * Follows one frequency band: rises fast, falls slowly, and scales itself to the
  * loudest recent value so quiet and loud tracks both move the orb. Returns 0 to 1.
  */

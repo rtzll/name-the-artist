@@ -2,18 +2,21 @@ import { useEffect, useRef } from "react";
 import { ROUND_MS } from "../../src/shared/game";
 import { readLevels } from "./audio";
 import { createCards, createGlass, measureCards } from "./glass";
-import { createFollower, orbColor } from "./ramp";
+import { createFollower, createSpring, orbColor } from "./ramp";
 
-// A sphere of points behind the host screen that follows the clip: bass swells
-// it, vocals ripple it, highs make it shimmer. Its colour runs from cool blue to
-// red as the round ends. It sits under the cards as ambient light, not content.
+// The app's light source: a sphere of points behind every screen. Between
+// rounds it idles, dim and cool, beside whatever element carries
+// data-orb-anchor (the sleeve's record). During a round it moves to the centre,
+// brightens, follows the clip (bass swells it, vocals ripple it, highs make it
+// shimmer) and heats from blue to red as the time runs out; afterwards it cools.
+// The cards above it are glass that bends its light (see glass.ts).
 
 const vertexShader = `
 precision highp float;
 attribute vec3 aDir;
 attribute float aSeed;
 uniform float uTime, uBass, uMid, uHigh, uUrgency, uPx;
-uniform vec2 uScale, uRot;
+uniform vec2 uScale, uRot, uCenter;
 varying float vAlpha, vSpark;
 vec3 mod289(vec3 x){return x-floor(x*(1./289.))*289.;}
 vec4 mod289(vec4 x){return x-floor(x*(1./289.))*289.;}
@@ -56,7 +59,7 @@ void main(){
   vec3 p = turn(d * r);
   vec3 n = turn(d);
   float persp = 3.4 / (3.4 - p.z);
-  gl_Position = vec4(p.xy * persp * uScale, 0.0, 1.0);
+  gl_Position = vec4(uCenter + p.xy * persp * uScale, 0.0, 1.0);
   float rim = 1.0 - abs(n.z);
   vAlpha = (0.10 + 0.9 * pow(rim, 3.0)) * (0.75 + 0.25 * n.z) * (0.8 + uBass * 0.5);
   vSpark = step(0.996 - uHigh * 0.012, hash(aSeed * 311.0 + floor(t * 12.0)));
@@ -111,12 +114,8 @@ export function ParticleOrb({
   const layer = useRef<HTMLDivElement>(null);
   const clock = useRef({ endsAt, offset });
   clock.current = { endsAt, offset };
-  const live = useRef({ playing, wake: () => {} });
-  live.current.playing = playing;
-
-  useEffect(() => {
-    if (playing) live.current.wake();
-  }, [playing]);
+  const live = useRef(playing);
+  live.current = playing;
 
   useEffect(() => {
     const frame = layer.current;
@@ -175,6 +174,7 @@ export function ParticleOrb({
       px: at("uPx"),
       scale: at("uScale"),
       rot: at("uRot"),
+      center: at("uCenter"),
       color: at("uColor"),
     };
     gl.enable(gl.BLEND);
@@ -199,19 +199,28 @@ export function ParticleOrb({
     const bassLevel = createFollower(0.55, 0.1, 0.35);
     const midLevel = createFollower(0.3, 0.08, 0.25);
     const highLevel = createFollower(0.6, 0.15, 0.12);
+    // Critically damped, so the orb glides between screens without overshoot.
+    const centreX = createSpring(0.6);
+    const centreY = createSpring(0.6);
+    const radius = createSpring(0.6);
+    const root = frame.parentElement ?? document;
+    const page = document.documentElement;
     let bass = 0;
     let mid = 0;
     let high = 0;
     let spin = 0;
+    let heat = 0;
     let last = performance.now();
-    let stoppedAt = 0;
     let request = 0;
 
     const draw = (now: number) => {
-      request = 0;
+      request = requestAnimationFrame(draw);
+      const playing = live.current;
+      // Idle between rounds at half the frame rate; nothing there moves fast.
+      if (!playing && now - last < 30) return;
       const dt = Math.min(0.05, (now - last) / 1000);
       last = now;
-      const { playing } = live.current;
+
       const remaining = Math.max(
         0,
         Math.min(
@@ -219,7 +228,9 @@ export function ParticleOrb({
           clock.current.endsAt - Date.now() - clock.current.offset,
         ),
       );
-      const progress = 1 - remaining / ROUND_MS;
+      // Heat follows the clock during a round and cools off afterwards.
+      if (playing) heat = 1 - remaining / ROUND_MS;
+      else heat *= Math.exp(-dt / 0.7);
       const levels = playing && remaining > 0 ? readLevels() : null;
       if (levels) {
         bass = bassLevel(levels.bass);
@@ -231,17 +242,32 @@ export function ParticleOrb({
         high *= 0.9;
       }
       const calm = motion.matches ? 0.3 : 1;
-      const urgency = Math.max(0, (progress - 0.5) / 0.5);
-      if (!motion.matches) spin += dt * (0.08 + urgency * 0.25 + bass * 0.1);
-      const [r, g, b] = orbColor(progress);
-      const dark = document.documentElement.classList.contains("dark");
+      const urgency = Math.max(0, (heat - 0.5) / 0.5);
+      if (!motion.matches)
+        spin += dt * ((playing ? 0.08 : 0.04) + urgency * 0.25 + bass * 0.1);
+      const [r, g, b] = orbColor(heat);
+      const dark = page.classList.contains("dark");
+
+      // Where it sits: beside the anchor if the screen has one, else centred.
+      const width = element.clientWidth;
+      const height = element.clientHeight;
+      const anchor = root.querySelector<HTMLElement>("[data-orb-anchor]");
+      const box = anchor?.getBoundingClientRect();
+      const anchored = !playing && box && box.width > 1;
+      const instant = motion.matches;
+      const x = centreX(anchored ? box.left + box.width / 2 : width / 2, dt, instant);
+      const y = centreY(anchored ? box.top + box.height / 2 : height / 2, dt, instant);
+      const size = radius(
+        anchored ? box.width * 0.47 : Math.min(width, height) * 0.36,
+        dt,
+        instant,
+      );
 
       // Additive light on a dark page; ordinary paint on a light one, where
       // added light would wash out to white.
       if (dark) gl.blendFunc(gl.ONE, gl.ONE);
       else gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-      const tone = dark ? 1 : 0.8;
-      const size = Math.min(element.width, element.height) * 0.36;
+      const tone = dark ? 1 : 0.62; // deeper ink so it holds up on white
       if (glass) glass.begin();
       usePoints();
       gl.clearColor(0, 0, 0, 0);
@@ -252,47 +278,33 @@ export function ParticleOrb({
       gl.uniform1f(u.high, high * calm);
       gl.uniform1f(u.urgency, urgency * calm);
       gl.uniform1f(u.px, 1.5 * ratio);
-      gl.uniform2f(
-        u.scale,
-        (size / element.width) * 2,
-        (size / element.height) * 2,
-      );
+      gl.uniform2f(u.center, (x / width) * 2 - 1, 1 - (y / height) * 2);
+      gl.uniform2f(u.scale, (size / width) * 2, (size / height) * 2);
       gl.uniform2f(u.rot, spin, 0.35 + Math.sin(now / 5000) * 0.15 * calm);
       gl.uniform3f(u.color, r * tone, g * tone, b * tone);
       gl.drawArrays(gl.POINTS, 0, count);
       if (glass) {
-        const root = frame.parentElement ?? document;
         measureCards(root, ratio, element.height, cards);
         glass.finish(cards, ratio, dark ? 0.22 : 0.5);
       }
 
-      frame.style.setProperty(
+      // The page reads the orb's colour too: the round clock heats with it.
+      page.style.setProperty(
         "--orb-glow",
         `${Math.round(r * 255)} ${Math.round(g * 255)} ${Math.round(b * 255)}`,
       );
       frame.style.setProperty("--orb-energy", (0.5 + bass * 0.5).toFixed(3));
-
-      // Between rounds, draw on until the layer has faded out, then rest.
-      if (playing) stoppedAt = 0;
-      else stoppedAt ||= now;
-      if (playing || now - stoppedAt < 1200)
-        request = requestAnimationFrame(draw);
+      frame.style.setProperty("--orb-x", `${((x / width) * 100).toFixed(2)}%`);
+      frame.style.setProperty("--orb-y", `${((y / height) * 100).toFixed(2)}%`);
     };
-    const wake = () => {
-      if (request) return;
-      last = performance.now();
-      stoppedAt = 0;
-      request = requestAnimationFrame(draw);
-    };
-    live.current.wake = wake;
-    wake();
+    request = requestAnimationFrame(draw);
 
     return () => {
-      live.current.wake = () => {};
       cancelAnimationFrame(request);
       observer.disconnect();
       glass?.dispose();
       delete frame.dataset.glass;
+      page.style.removeProperty("--orb-glow");
       gl.getExtension("WEBGL_lose_context")?.loseContext();
       element.remove();
     };

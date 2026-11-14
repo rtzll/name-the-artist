@@ -1,5 +1,19 @@
 import { expect, test } from "bun:test";
-import { createFollower, orbColor } from "../app/orb/ramp";
+import { createFollower, createSpring, orbColor } from "../app/orb/ramp";
+
+test("the orb's spring starts where it is told and settles without overshoot", () => {
+  const spring = createSpring(0.6);
+  expect(spring(100, 1 / 60)).toBe(100);
+  let value = 100;
+  let peak = 100;
+  for (let i = 0; i < 120; i++) {
+    value = spring(300, 1 / 60);
+    peak = Math.max(peak, value);
+  }
+  expect(value).toBeCloseTo(300, 0);
+  expect(peak).toBeLessThanOrEqual(300.5);
+  expect(spring(50, 1 / 60, true)).toBe(50);
+});
 
 const saturation = ([r, g, b]: number[]) =>
   Math.max(r, g, b) - Math.min(r, g, b);

@@ -38,6 +38,8 @@ export function Sleeve({
       }
     >
       <div className="sleeve-art" aria-hidden="true">
+        {/* The orb rests on this seat between rounds; with it, the record hides. */}
+        <div className="orb-seat" data-orb-anchor />
         <div className="record">
           <div className="record-label" />
         </div>

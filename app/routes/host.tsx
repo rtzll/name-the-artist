@@ -307,19 +307,13 @@ export default function Host() {
   );
 
   return (
-    <main
-      className="host-app"
-      data-game-mode={mode ?? undefined}
-      data-orb={active || undefined}
-    >
+    <main className="host-app" data-game-mode={mode ?? undefined}>
       <audio ref={audio} preload="auto" />
-      {mode && room && (
-        <ParticleOrb
-          playing={active}
-          endsAt={room.endsAt}
-          offset={offset.current}
-        />
-      )}
+      <ParticleOrb
+        playing={active}
+        endsAt={room?.endsAt ?? 0}
+        offset={offset.current}
+      />
       <div className="app-frame workspace">
         {error || roomError ? (
           <Notice status="error">{error || roomError}</Notice>
