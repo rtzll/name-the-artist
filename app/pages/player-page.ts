@@ -21,7 +21,7 @@ import {
   Notice,
 } from "../ui/primitives";
 
-const PlayerMessage = UiSchema.TaggedEnum({
+export const PlayerMessage = UiSchema.TaggedEnum({
   RestoredToken: { token: Schema.NullOr(Schema.String) },
   ChangedName: { name: Schema.String },
   SubmittedJoin: {},

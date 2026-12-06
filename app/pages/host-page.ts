@@ -53,7 +53,7 @@ import {
 } from "../ui/primitives";
 import { QrCode } from "../ui/qr";
 
-const HostMessage = UiSchema.TaggedEnum({
+export const HostMessage = UiSchema.TaggedEnum({
   Bootstrapped: {
     token: Schema.String,
     muted: Schema.Boolean,
@@ -104,7 +104,7 @@ const mapActionOutcome = {
 // Mounts (audio element bridge + Enter next-round shortcut)
 // ---------------------------------------------------------------------------
 
-const HostAudioMount = Mount.make(
+export const HostAudioMount = Mount.make(
   "HostAudio",
   { args: { muted: Schema.Boolean } },
   (audioEl: HTMLAudioElement, initialArgs, changes) =>
