@@ -351,11 +351,11 @@
     inset: 0;
     z-index: -1;
     pointer-events: none;
-    opacity: 0.6;
+    opacity: 0.85;
     transition: opacity 900ms ease;
   }
   .round-orb[data-playing] {
-    opacity: 0.7;
+    opacity: 0.95;
   }
   :root:not(.dark) .round-orb {
     opacity: 0.8;
@@ -395,12 +395,18 @@
     background: var(--glass-tint);
     box-shadow: var(--glass-edge), var(--shadow-1);
   }
-  /* The sleeve is the same glass; the orb takes the record's place. */
+  /* The sleeve stays optically clear so the orb's full-res particles shine
+     through sharply while the surrounding cards stay frosted liquid glass. */
   :is(.host-app, .player-app):has(> .round-orb[data-glass]) .sleeve {
-    --sleeve-background: var(--glass-tint);
+    --sleeve-background: color-mix(in srgb, var(--card) 18%, transparent);
+    background: var(--sleeve-background);
     border-color: transparent;
   }
-  :is(.host-app, .player-app):has(> .round-orb[data-glass]) .sleeve-art {
+  :root:not(.dark) :is(.host-app, .player-app):has(> .round-orb[data-glass]) .sleeve {
+    --sleeve-background: color-mix(in srgb, var(--card) 38%, transparent);
+  }
+  :is(.host-app, .player-app):has(> .round-orb[data-glass]) .sleeve-art,
+  :is(.host-app, .player-app):has(> .round-orb[data-glass]) .sleeve-art::after {
     background: none;
   }
   :is(.host-app, .player-app):has(> .round-orb[data-glass]) .record {
