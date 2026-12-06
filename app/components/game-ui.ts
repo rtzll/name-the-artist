@@ -68,8 +68,8 @@ export const RoundClock = Html.component({
   }),
   message: ClockMessage,
 }).make({
-  init: ($) => ({
-    remaining: computeRemaining($.props.endsAt, $.props.offset, Date.now()),
+  init: () => ({
+    remaining: ROUND_MS,
   }),
   update: {
     Ticked: ($, { now }) =>

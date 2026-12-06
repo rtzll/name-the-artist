@@ -3,8 +3,12 @@ import { Command, Component, Mount, UiSchema } from "effect/ui";
 import { Html, HtmlSubscription } from "effect/ui/html";
 
 import { SOLO_ID } from "../../src/shared/game";
-import { GameMode, HostInfo, RoomState, RoundLimit } from "../../src/shared/protocol";
-import { InputCopy, RoundPanel, Sleeve, Standings } from "../components/game-ui";
+import {
+  GameMode,
+  HostInfo,
+  RoomState,
+  RoundLimit,
+} from "../../src/shared/protocol";
 import {
   BootstrapHostCommand,
   ConfigureGameCommand,
@@ -28,31 +32,81 @@ import { handleNextRoundKey } from "../next-round-shortcut";
 import { ParticleOrbMount } from "../orb/particle-orb";
 import { RoomEvent, roomSubscription, SendAnswer } from "../room-client";
 import { getRoundCue } from "../round-cue";
-import { Icon } from "../ui/icons";
 import {
-  Badge,
   Button,
   Card,
-  CardContent,
   CardDescription,
-  CardFooter,
   CardHeader,
   CardTitle,
-  Field,
-  FieldLabel,
-  inputBaseClass,
-  Modal,
   Notice,
-  OptionField,
-  SwitchControl,
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
 } from "../ui/primitives";
-import { QrCode } from "../ui/qr";
+import {
+  GroupSidebarView,
+  type HostViewActions,
+  LobbyCardView,
+  ResetModalView,
+  RoundCardView,
+  SetupView,
+  TracksModalView,
+} from "./host-views";
+
+export const HostBusySchema = Schema.Literals([
+  "idle",
+  "refresh",
+  "import",
+  "setup",
+  "round",
+  "end",
+  "reset",
+  "remove",
+  "rename",
+]);
+
+export const HostModalSchema = Schema.Literals(["none", "tracks", "reset"]);
+
+const HostSession = UiSchema.TaggedEnum({
+  Bootstrapping: {},
+  NoToken: {},
+  LoadFailed: {
+    error: Schema.String,
+  },
+  Connecting: {
+    token: Schema.String,
+    info: Schema.NullOr(HostInfo),
+    room: Schema.NullOr(RoomState),
+    connected: Schema.Boolean,
+    roomError: Schema.String,
+    offset: Schema.Number,
+  },
+  Ready: {
+    token: Schema.String,
+    info: HostInfo,
+    room: RoomState,
+    connected: Schema.Boolean,
+    roomError: Schema.String,
+    offset: Schema.Number,
+    locked: Schema.String,
+    lastRoundId: Schema.String,
+    playingRoundId: Schema.NullOr(Schema.String),
+    busy: HostBusySchema,
+    error: Schema.String,
+    notice: Schema.String,
+    importFeedback: Schema.NullOr(ImportFeedback),
+    roundLimit: RoundLimit,
+    address: Schema.String,
+    folderPath: Schema.String,
+    renameDrafts: Schema.Record(Schema.String, Schema.String),
+    skippedTrackIds: Schema.Array(Schema.String),
+    modal: HostModalSchema,
+  },
+});
+type ReadySession = Extract<typeof HostSession.Type, { readonly _tag: "Ready" }>;
+
+const HostModel = Schema.Struct({
+  muted: Schema.Boolean,
+  sound: Schema.Boolean,
+  session: HostSession,
+});
 
 export const HostMessage = UiSchema.TaggedEnum({
   Bootstrapped: {
@@ -97,7 +151,8 @@ export const HostMessage = UiSchema.TaggedEnum({
 });
 
 const mapActionOutcome = {
-  onSuccess: (outcome: HostActionOutcome) => HostMessage.ActionSucceeded(outcome),
+  onSuccess: (outcome: HostActionOutcome) =>
+    HostMessage.ActionSucceeded(outcome),
   onFailure: (failure: HostCommandError) =>
     HostMessage.ActionFailed({
       error: formatClientError(failure),
@@ -161,46 +216,96 @@ const NextRoundShortcutMount = Mount.make(
 );
 
 // ---------------------------------------------------------------------------
-// Model & component
+// Pure helpers
 // ---------------------------------------------------------------------------
 
-const HostModel = Schema.Struct({
-  token: Schema.NullOr(Schema.String),
-  muted: Schema.Boolean,
-  sound: Schema.Boolean,
-  info: Schema.NullOr(HostInfo),
-  room: Schema.NullOr(RoomState),
-  connected: Schema.Boolean,
-  roomError: Schema.String,
-  offset: Schema.Number,
-  locked: Schema.String,
-  lastRoundId: Schema.String,
-  playingRoundId: Schema.NullOr(Schema.String),
-  busy: Schema.String,
-  error: Schema.String,
-  notice: Schema.String,
-  importFeedback: Schema.NullOr(ImportFeedback),
-  roundLimit: RoundLimit,
-  address: Schema.String,
-  folderPath: Schema.String,
-  renameDrafts: Schema.Record(Schema.String, Schema.String),
-  skippedTrackIds: Schema.Array(Schema.String),
-  showTracksModal: Schema.Boolean,
-  showResetModal: Schema.Boolean,
-});
-
-function buildTrackTitleMap(info: HostInfo | null): Record<string, string> {
+function buildTrackTitleMap(info: HostInfo): Record<string, string> {
   const out: Record<string, string> = {};
-  if (!info) return out;
   for (const track of info.tracks) {
     out[track.id] = track.title;
   }
   return out;
 }
 
-function selectAddress(previous: string, joinUrls: ReadonlyArray<string>): string {
-  return joinUrls.includes(previous) ? previous : joinUrls[0] ?? "";
+function selectAddress(
+  previous: string,
+  joinUrls: ReadonlyArray<string>,
+): string {
+  return joinUrls.includes(previous) ? previous : (joinUrls[0] ?? "");
 }
+
+function makeReadySession(args: {
+  readonly token: string;
+  readonly info: HostInfo;
+  readonly room: RoomState;
+  readonly connected: boolean;
+  readonly roomError: string;
+  readonly offset: number;
+}): ReadySession {
+  return HostSession.Ready({
+    token: args.token,
+    info: args.info,
+    room: args.room,
+    connected: args.connected,
+    roomError: args.roomError,
+    offset: args.offset,
+    locked: "",
+    lastRoundId: args.room.round?.id ?? "",
+    playingRoundId:
+      args.room.phase === "playing" ? (args.room.round?.id ?? null) : null,
+    busy: "idle",
+    error: "",
+    notice: "",
+    importFeedback: null,
+    roundLimit: 5,
+    address: args.info.joinUrls[0] ?? "",
+    folderPath: "",
+    renameDrafts: {},
+    skippedTrackIds: [],
+    modal: "none",
+  });
+}
+
+function startBusy(
+  session: ReadySession,
+  busy: Exclude<typeof HostBusySchema.Type, "idle">,
+  modal: typeof HostModalSchema.Type = session.modal,
+): ReadySession {
+  return HostSession.Ready({
+    ...session,
+    busy,
+    error: "",
+    notice: "",
+    importFeedback: null,
+    modal,
+  });
+}
+
+const hostActions: HostViewActions<typeof HostMessage.Type> = {
+  onConfigure: (mode) => HostMessage.RequestedConfigure({ mode }),
+  onImport: ({ path, asOneArtist }) =>
+    HostMessage.RequestedImport({ path, asOneArtist }),
+  onFolderPath: (path) => HostMessage.ChangedFolderPath({ path }),
+  onOpenTracksModal: HostMessage.OpenedTracksModal(),
+  onOpenResetModal: HostMessage.OpenedResetModal(),
+  onCloseModals: HostMessage.ClosedModals(),
+  onRoundLimit: (roundLimit) => HostMessage.ChangedRoundLimit({ roundLimit }),
+  onToggleSound: HostMessage.ToggledSound(),
+  onRefresh: HostMessage.RequestedRefresh(),
+  onAddress: (address) => HostMessage.ChangedAddress({ address }),
+  onStartRound: HostMessage.RequestedStartRound(),
+  onEndRound: HostMessage.RequestedEndRound(),
+  onReset: HostMessage.RequestedReset(),
+  onAnswer: (option) => HostMessage.Answered({ option }),
+  onRemoveTrack: (id) => HostMessage.RequestedRemoveTrack({ id }),
+  onRenameDraft: (id, name) => HostMessage.ChangedRenameDraft({ id, name }),
+  onRenameSubmit: (id, fallbackName) =>
+    HostMessage.RequestedRenamePlayer({ id, fallbackName }),
+};
+
+// ---------------------------------------------------------------------------
+// Component
+// ---------------------------------------------------------------------------
 
 export const HostPage = Html.component({
   name: "HostPage",
@@ -209,28 +314,9 @@ export const HostPage = Html.component({
 }).make({
   init: ($) =>
     $.set({
-      token: null,
       muted: false,
       sound: true,
-      info: null,
-      room: null,
-      connected: false,
-      roomError: "",
-      offset: 0,
-      locked: "",
-      lastRoundId: "",
-      playingRoundId: null,
-      busy: "",
-      error: "",
-      notice: "",
-      importFeedback: null,
-      roundLimit: 5 as RoundLimit,
-      address: "",
-      folderPath: "",
-      renameDrafts: {},
-      skippedTrackIds: [],
-      showTracksModal: false,
-      showResetModal: false,
+      session: HostSession.Bootstrapping(),
     }).run(
       BootstrapHostCommand.make().pipe(
         Command.map((boot) => HostMessage.Bootstrapped(boot)),
@@ -239,87 +325,208 @@ export const HostPage = Html.component({
 
   update: {
     Bootstrapped: ($, { token, muted, sound }) => {
-      const next = $.evolve({ token, muted, sound });
-      return token
-        ? next.run(
-            LoadHostInfoCommand.make({ token }).pipe(
-              Command.match({
-                onSuccess: (info) => HostMessage.InfoLoaded({ info }),
-                onFailure: (error) =>
-                  HostMessage.ActionFailed({ error: formatClientError(error) }),
-              }),
-            ),
-          )
-        : next;
+      if (!token) {
+        return $.evolve({ muted, sound, session: HostSession.NoToken() });
+      }
+      return $.evolve({
+        muted,
+        sound,
+        session: HostSession.Connecting({
+          token,
+          info: null,
+          room: null,
+          connected: false,
+          roomError: "",
+          offset: 0,
+        }),
+      }).run(
+        LoadHostInfoCommand.make({ token }).pipe(
+          Command.match({
+            onSuccess: (info) => HostMessage.InfoLoaded({ info }),
+            onFailure: (error) =>
+              HostMessage.ActionFailed({ error: formatClientError(error) }),
+          }),
+        ),
+      );
     },
 
-    InfoLoaded: ($, { info }) =>
-      $.evolve({
-        info,
-        address: selectAddress($.model.address, info.joinUrls),
-      }),
+    InfoLoaded: ($, { info }) => {
+      const session = $.model.session;
+      if (session._tag === "Connecting") {
+        const nextSession = session.room
+          ? makeReadySession({
+              token: session.token,
+              info,
+              room: session.room,
+              connected: session.connected,
+              roomError: session.roomError,
+              offset: session.offset,
+            })
+          : HostSession.Connecting({ ...session, info });
+        return $.evolve({ session: nextSession });
+      }
+      if (session._tag === "Ready") {
+        return $.evolve({
+          session: HostSession.Ready({
+            ...session,
+            info,
+            address: selectAddress(session.address, info.joinUrls),
+          }),
+        });
+      }
+      return $.model;
+    },
 
-    ActionSucceeded: ($, payload) =>
-      $.evolve({
-        busy: "",
-        info: payload.info ?? $.model.info,
-        address: payload.info
-          ? selectAddress($.model.address, payload.info.joinUrls)
-          : $.model.address,
-        notice: payload.notice !== undefined ? payload.notice : $.model.notice,
-        importFeedback:
-          payload.importFeedback !== undefined
-            ? payload.importFeedback
-            : $.model.importFeedback,
-        skippedTrackIds: payload.clearSkipped ? [] : $.model.skippedTrackIds,
-        showResetModal: payload.closeResetModal ? false : $.model.showResetModal,
-      }),
+    ActionSucceeded: ($, payload) => {
+      if ($.model.session._tag !== "Ready") return $.model;
+      const session = $.model.session;
+      return $.evolve({
+        session: HostSession.Ready({
+          ...session,
+          busy: "idle",
+          info: payload.info ?? session.info,
+          address: payload.info
+            ? selectAddress(session.address, payload.info.joinUrls)
+            : session.address,
+          notice: payload.notice !== undefined ? payload.notice : session.notice,
+          importFeedback:
+            payload.importFeedback !== undefined
+              ? payload.importFeedback
+              : session.importFeedback,
+          skippedTrackIds: payload.clearSkipped ? [] : session.skippedTrackIds,
+          modal: payload.closeResetModal ? "none" : session.modal,
+        }),
+      });
+    },
 
-    ActionFailed: ($, { error, skippedTrackId }) =>
-      $.evolve({
-        busy: "",
-        error,
-        skippedTrackIds:
-          skippedTrackId && !$.model.skippedTrackIds.includes(skippedTrackId)
-            ? [...$.model.skippedTrackIds, skippedTrackId]
-            : $.model.skippedTrackIds,
-      }),
+    ActionFailed: ($, { error, skippedTrackId }) => {
+      const session = $.model.session;
+      if (session._tag === "Connecting") {
+        return $.evolve({ session: HostSession.LoadFailed({ error }) });
+      }
+      if (session._tag !== "Ready") return $.model;
+      return $.evolve({
+        session: HostSession.Ready({
+          ...session,
+          busy: "idle",
+          error,
+          skippedTrackIds:
+            skippedTrackId && !session.skippedTrackIds.includes(skippedTrackId)
+              ? [...session.skippedTrackIds, skippedTrackId]
+              : session.skippedTrackIds,
+        }),
+      });
+    },
 
     RoomReceived: ($, { event }) => {
+      const session = $.model.session;
+      if (session._tag === "Connecting") {
+        switch (event._tag) {
+          case "Connected":
+            return $.evolve({
+              session: HostSession.Connecting({
+                ...session,
+                connected: true,
+                roomError: "",
+              }),
+            });
+          case "Disconnected":
+          case "Closed":
+            return $.evolve({
+              session: HostSession.Connecting({ ...session, connected: false }),
+            });
+          case "RoomError":
+            return $.evolve({
+              session: HostSession.Connecting({
+                ...session,
+                roomError: event.error,
+              }),
+            });
+          case "ClockSynced":
+            return $.evolve({
+              session: HostSession.Connecting({
+                ...session,
+                offset: event.offset,
+              }),
+            });
+          case "AnswerLocked":
+            return $.model;
+          case "StateReceived": {
+            const nextSession = session.info
+              ? makeReadySession({
+                  token: session.token,
+                  info: session.info,
+                  room: event.state,
+                  connected: session.connected,
+                  roomError: session.roomError,
+                  offset: event.offset,
+                })
+              : HostSession.Connecting({
+                  ...session,
+                  room: event.state,
+                  offset: event.offset,
+                });
+            return $.evolve({ session: nextSession });
+          }
+        }
+      }
+
+      if (session._tag !== "Ready") return $.model;
+
       switch (event._tag) {
         case "Connected":
-          return $.evolve({ connected: true, roomError: "" });
+          return $.evolve({
+            session: HostSession.Ready({
+              ...session,
+              connected: true,
+              roomError: "",
+            }),
+          });
         case "Disconnected":
         case "Closed":
-          return $.evolve({ connected: false });
+          return $.evolve({
+            session: HostSession.Ready({ ...session, connected: false }),
+          });
         case "AnswerLocked":
-          return $.evolve({ locked: event.option });
+          return $.evolve({
+            session: HostSession.Ready({ ...session, locked: event.option }),
+          });
         case "RoomError":
-          return $.evolve({ roomError: event.error });
+          return $.evolve({
+            session: HostSession.Ready({ ...session, roomError: event.error }),
+          });
         case "ClockSynced":
-          return $.evolve({ offset: event.offset });
+          return $.evolve({
+            session: HostSession.Ready({ ...session, offset: event.offset }),
+          });
         case "StateReceived": {
           const state = event.state;
           const nextRoundId = state.round?.id ?? "";
-          const roundChanged = nextRoundId !== $.model.lastRoundId;
-          const wasPlayingId = $.model.playingRoundId;
+          const roundChanged = nextRoundId !== session.lastRoundId;
+          const wasPlayingId = session.playingRoundId;
 
           if (state.phase === "playing") {
             return $.evolve({
-              room: state,
-              offset: event.offset,
-              lastRoundId: nextRoundId,
-              locked: roundChanged ? "" : $.model.locked,
-              playingRoundId: state.round?.id ?? null,
+              session: HostSession.Ready({
+                ...session,
+                room: state,
+                offset: event.offset,
+                lastRoundId: nextRoundId,
+                locked: roundChanged ? "" : session.locked,
+                playingRoundId: state.round?.id ?? null,
+              }),
             });
           }
 
           const next = $.evolve({
-            room: state,
-            offset: event.offset,
-            lastRoundId: nextRoundId,
-            locked: roundChanged ? "" : $.model.locked,
-            playingRoundId: null,
+            session: HostSession.Ready({
+              ...session,
+              room: state,
+              offset: event.offset,
+              lastRoundId: nextRoundId,
+              locked: roundChanged ? "" : session.locked,
+              playingRoundId: null,
+            }),
           });
 
           if (wasPlayingId !== null) {
@@ -337,24 +544,47 @@ export const HostPage = Html.component({
     },
 
     Answered: ($, { option }) => {
-      const token = $.model.token;
-      if (!token) return $.model;
+      if ($.model.session._tag !== "Ready") return $.model;
+      const session = $.model.session;
       return $.run(
         SendAnswer.make({
-          query: `host=${token}`,
-          roundId: $.model.room?.round?.id,
+          query: `host=${session.token}`,
+          roundId: session.room.round?.id,
           option,
         }),
       );
     },
 
-    ChangedRoundLimit: ($, { roundLimit }) => $.evolve({ roundLimit }),
-    ChangedAddress: ($, { address }) => $.evolve({ address }),
-    ChangedFolderPath: ($, { path }) => $.evolve({ folderPath: path }),
-    ChangedRenameDraft: ($, { id, name }) =>
-      $.evolve({
-        renameDrafts: { ...$.model.renameDrafts, [id]: name },
-      }),
+    ChangedRoundLimit: ($, { roundLimit }) => {
+      if ($.model.session._tag !== "Ready") return $.model;
+      return $.evolve({
+        session: HostSession.Ready({ ...$.model.session, roundLimit }),
+      });
+    },
+
+    ChangedAddress: ($, { address }) => {
+      if ($.model.session._tag !== "Ready") return $.model;
+      return $.evolve({
+        session: HostSession.Ready({ ...$.model.session, address }),
+      });
+    },
+
+    ChangedFolderPath: ($, { path }) => {
+      if ($.model.session._tag !== "Ready") return $.model;
+      return $.evolve({
+        session: HostSession.Ready({ ...$.model.session, folderPath: path }),
+      });
+    },
+
+    ChangedRenameDraft: ($, { id, name }) => {
+      if ($.model.session._tag !== "Ready") return $.model;
+      return $.evolve({
+        session: HostSession.Ready({
+          ...$.model.session,
+          renameDrafts: { ...$.model.session.renameDrafts, [id]: name },
+        }),
+      });
+    },
 
     ToggledSound: ($) => {
       const enabled = !$.model.sound;
@@ -363,22 +593,44 @@ export const HostPage = Html.component({
       );
     },
 
-    DismissedNotice: ($) => $.evolve({ notice: "" }),
-    OpenedTracksModal: ($) => $.evolve({ showTracksModal: true }),
-    OpenedResetModal: ($) => $.evolve({ showResetModal: true }),
-    ClosedModals: ($) =>
-      $.evolve({ showTracksModal: false, showResetModal: false }),
+    DismissedNotice: ($) => {
+      if ($.model.session._tag !== "Ready") return $.model;
+      return $.evolve({
+        session: HostSession.Ready({ ...$.model.session, notice: "" }),
+      });
+    },
+
+    OpenedTracksModal: ($) => {
+      if ($.model.session._tag !== "Ready") return $.model;
+      return $.evolve({
+        session: HostSession.Ready({ ...$.model.session, modal: "tracks" }),
+      });
+    },
+
+    OpenedResetModal: ($) => {
+      if ($.model.session._tag !== "Ready") return $.model;
+      return $.evolve({
+        session: HostSession.Ready({ ...$.model.session, modal: "reset" }),
+      });
+    },
+
+    ClosedModals: ($) => {
+      if ($.model.session._tag !== "Ready") return $.model;
+      return $.evolve({
+        session: HostSession.Ready({ ...$.model.session, modal: "none" }),
+      });
+    },
 
     RequestedRefresh: ($) => {
-      const token = $.model.token;
-      if (!token || $.model.busy) return $.model;
-      return $.evolve({
-        busy: "refresh",
-        error: "",
-        notice: "",
-        importFeedback: null,
-      }).run(
-        LoadHostInfoCommand.make({ token }).pipe(
+      if (
+        $.model.session._tag !== "Ready" ||
+        $.model.session.busy !== "idle"
+      ) {
+        return $.model;
+      }
+      const session = $.model.session;
+      return $.evolve({ session: startBusy(session, "refresh") }).run(
+        LoadHostInfoCommand.make({ token: session.token }).pipe(
           Command.match({
             onSuccess: (info) => HostMessage.ActionSucceeded({ info }),
             onFailure: (error) =>
@@ -389,17 +641,16 @@ export const HostPage = Html.component({
     },
 
     RequestedImport: ($, { path, asOneArtist }) => {
-      const token = $.model.token;
-      if (!token || $.model.busy) return $.model;
-      return $.evolve({
-        busy: "import",
-        error: "",
-        notice: "",
-        importFeedback: null,
-        showTracksModal: false,
-      }).run(
+      if (
+        $.model.session._tag !== "Ready" ||
+        $.model.session.busy !== "idle"
+      ) {
+        return $.model;
+      }
+      const session = $.model.session;
+      return $.evolve({ session: startBusy(session, "import", "none") }).run(
         ImportMusicCommand.make({
-          token,
+          token: session.token,
           path,
           asOneArtist,
           sound: $.model.sound,
@@ -408,147 +659,142 @@ export const HostPage = Html.component({
     },
 
     RequestedConfigure: ($, { mode }) => {
-      const token = $.model.token;
-      if (!token || $.model.busy) return $.model;
+      if (
+        $.model.session._tag !== "Ready" ||
+        $.model.session.busy !== "idle"
+      ) {
+        return $.model;
+      }
+      const session = $.model.session;
       return $.evolve({
-        busy: mode === "solo" ? "round" : "setup",
-        error: "",
-        notice: "",
-        importFeedback: null,
+        session: startBusy(session, mode === "solo" ? "round" : "setup"),
       }).run(
         ConfigureGameCommand.make({
-          token,
+          token: session.token,
           mode,
-          roundLimit: $.model.roundLimit,
+          roundLimit: session.roundLimit,
           sound: $.model.sound,
-          trackTitles: buildTrackTitleMap($.model.info),
+          trackTitles: buildTrackTitleMap(session.info),
         }).pipe(Command.match(mapActionOutcome)),
       );
     },
 
     RequestedReset: ($) => {
-      const token = $.model.token;
-      if (!token || $.model.busy) return $.model;
-      return $.evolve({
-        busy: "reset",
-        error: "",
-        notice: "",
-        importFeedback: null,
-      }).run(ResetGameCommand.make({ token }).pipe(Command.match(mapActionOutcome)));
+      if (
+        $.model.session._tag !== "Ready" ||
+        $.model.session.busy !== "idle"
+      ) {
+        return $.model;
+      }
+      const session = $.model.session;
+      return $.evolve({ session: startBusy(session, "reset") }).run(
+        ResetGameCommand.make({ token: session.token }).pipe(
+          Command.match(mapActionOutcome),
+        ),
+      );
     },
 
     RequestedStartRound: ($) => {
-      const token = $.model.token;
-      if (!token || $.model.busy) return $.model;
-      return $.evolve({
-        busy: "round",
-        error: "",
-        notice: "",
-        importFeedback: null,
-      }).run(
+      if (
+        $.model.session._tag !== "Ready" ||
+        $.model.session.busy !== "idle"
+      ) {
+        return $.model;
+      }
+      const session = $.model.session;
+      return $.evolve({ session: startBusy(session, "round") }).run(
         StartRoundCommand.make({
-          token,
+          token: session.token,
           sound: $.model.sound,
-          skip: $.model.skippedTrackIds,
-          trackTitles: buildTrackTitleMap($.model.info),
+          skip: session.skippedTrackIds,
+          trackTitles: buildTrackTitleMap(session.info),
         }).pipe(Command.match(mapActionOutcome)),
       );
     },
 
     RequestedEndRound: ($) => {
-      const token = $.model.token;
-      if (!token || $.model.busy) return $.model;
-      return $.evolve({
-        busy: "end",
-        error: "",
-        notice: "",
-        importFeedback: null,
-      }).run(EndRoundCommand.make({ token }).pipe(Command.match(mapActionOutcome)));
+      if (
+        $.model.session._tag !== "Ready" ||
+        $.model.session.busy !== "idle"
+      ) {
+        return $.model;
+      }
+      const session = $.model.session;
+      return $.evolve({ session: startBusy(session, "end") }).run(
+        EndRoundCommand.make({ token: session.token }).pipe(
+          Command.match(mapActionOutcome),
+        ),
+      );
     },
 
     RequestedRemoveTrack: ($, { id }) => {
-      const token = $.model.token;
-      if (!token || $.model.busy) return $.model;
-      return $.evolve({
-        busy: "remove",
-        error: "",
-        notice: "",
-        importFeedback: null,
-      }).run(
-        RemoveTrackCommand.make({ token, id }).pipe(
+      if (
+        $.model.session._tag !== "Ready" ||
+        $.model.session.busy !== "idle"
+      ) {
+        return $.model;
+      }
+      const session = $.model.session;
+      return $.evolve({ session: startBusy(session, "remove") }).run(
+        RemoveTrackCommand.make({ token: session.token, id }).pipe(
           Command.match(mapActionOutcome),
         ),
       );
     },
 
     RequestedRenamePlayer: ($, { id, fallbackName }) => {
-      const token = $.model.token;
-      if (!token || $.model.busy) return $.model;
-      const name = ($.model.renameDrafts[id] ?? fallbackName).trim();
+      if (
+        $.model.session._tag !== "Ready" ||
+        $.model.session.busy !== "idle"
+      ) {
+        return $.model;
+      }
+      const session = $.model.session;
+      const name = (session.renameDrafts[id] ?? fallbackName).trim();
       if (!name) return $.model;
-      return $.evolve({
-        busy: "rename",
-        error: "",
-        notice: "",
-        importFeedback: null,
-      }).run(
-        RenamePlayerCommand.make({ token, id, name }).pipe(
+      return $.evolve({ session: startBusy(session, "rename") }).run(
+        RenamePlayerCommand.make({ token: session.token, id, name }).pipe(
           Command.match(mapActionOutcome),
         ),
       );
     },
   },
 
-  subscriptions: ({ model }) => [
-    Boolean(model.token) &&
-      roomSubscription(`host=${model.token}`, (event) =>
-        HostMessage.RoomReceived({ event }),
-      ),
-    (model.showTracksModal || model.showResetModal) &&
-      HtmlSubscription.shortcuts([
-        {
-          key: "Escape",
-          message: HostMessage.ClosedModals(),
-          whileTyping: true,
-          whileModal: true,
-        },
-      ]),
-  ],
+  subscriptions: ({ model }) => {
+    const session = model.session;
+    const token =
+      session._tag === "Connecting" || session._tag === "Ready"
+        ? session.token
+        : null;
+    const modalOpen = session._tag === "Ready" && session.modal !== "none";
+
+    return [
+      token !== null &&
+        roomSubscription(`host=${token}`, (event) =>
+          HostMessage.RoomReceived({ event }),
+        ),
+      modalOpen &&
+        HtmlSubscription.shortcuts([
+          {
+            key: "Escape",
+            message: HostMessage.ClosedModals(),
+            whileTyping: true,
+            whileModal: true,
+          },
+        ]),
+    ];
+  },
 
   view: (h, model) => {
-    const info = model.info;
-    const room = model.room;
-    const active = room?.phase === "playing";
-    const mode = room?.mode ?? null;
-    const tracks = info?.tracks ?? [];
-    const artistCount = new Set(tracks.map((track) => track.artist)).size;
-    const canPlay = artistCount >= 2;
-    const onlineCount = room?.connected.length ?? 0;
-    const gameTitle = room?.complete
-      ? "Game complete"
-      : mode === "solo"
-        ? "Solo practice"
-        : "Listening room";
-    const soloScore =
-      room?.players.find((player) => player.id === SOLO_ID)?.score ?? 0;
-    const canUseNextRoundShortcut =
-      room?.phase === "reveal" &&
-      !room.complete &&
-      !model.showResetModal &&
-      !model.showTracksModal;
-
-    const newGameButton = Button(h, {
-      disabled: Boolean(model.busy),
-      onClick: HostMessage.RequestedReset(),
-      children: "New game",
-    });
-
-    const nextRoundDisabled =
-      Boolean(model.busy) ||
-      !model.connected ||
-      (mode === "group" && !onlineCount);
-
-    const errorMessage = model.error || model.roomError;
+    const session = model.session;
+    const mode = session._tag === "Ready" ? session.room.mode : null;
+    const active =
+      session._tag === "Ready" && session.room.phase === "playing";
+    const endsAt = session._tag === "Ready" ? session.room.endsAt : 0;
+    const offset =
+      session._tag === "Ready" || session._tag === "Connecting"
+        ? session.offset
+        : 0;
 
     return h.main
       .class("host-app")
@@ -566,637 +812,180 @@ export const HostPage = Html.component({
           .onMount(
             ParticleOrbMount({
               playing: active,
-              endsAt: room?.endsAt ?? 0,
-              offset: model.offset,
+              endsAt,
+              offset,
             }),
           ),
         h.div.class("app-frame workspace").children(
-          errorMessage
-            ? Notice(h, { status: "error", children: errorMessage })
-            : info && room && !model.connected
-              ? Notice(h, { children: "Reconnecting to your game…" })
-              : null,
-          model.notice
-            ? Notice(h, {
-                onDismiss: HostMessage.DismissedNotice(),
-                children: model.notice,
-              })
-            : null,
-          !info || !room
-            ? Card(h, {
+          HostSession.match(session, {
+            Bootstrapping: () =>
+              Card(h, {
+                attrs: { "aria-live": "polite" },
+                children: CardHeader(h, CardTitle(h, "Opening your library")),
+              }),
+
+            NoToken: () =>
+              Card(h, {
                 attrs: { "aria-live": "polite" },
                 children: CardHeader(h, [
-                  CardTitle(
+                  CardTitle(h, "Open Name the Artist"),
+                  CardDescription(
                     h,
-                    model.error
-                      ? "Couldn’t open your library"
-                      : model.token === ""
-                        ? "Open Name the Artist"
-                        : "Opening your library",
+                    "Use the desktop app to start a game. To join, scan the host’s QR code.",
                   ),
-                  (model.error || model.token === "") &&
-                    CardDescription(
-                      h,
-                      model.error
-                        ? "Reopen the app to reconnect to your library."
-                        : "Use the desktop app to start a game. To join, scan the host’s QR code.",
-                    ),
                 ]),
-              })
-            : !mode
-              ? h.div.class("workspace-grid workspace-setup").children(
-                  Sleeve(h, {
-                    children: [
-                      h.h1.class("sleeve-title").children("Name that artist."),
-                      h.p
-                        .class("sleeve-description")
-                        .children(
-                          "A short clip. One artist to guess. Play with your music library.",
-                        ),
-                      canPlay &&
-                        h.div.class("stage-actions").children(
-                          Button(h, {
-                            leadingIcon: "headphones",
-                            loading: model.busy === "round",
-                            disabled: Boolean(model.busy),
-                            onClick: HostMessage.RequestedConfigure({
-                              mode: "solo",
-                            }),
-                            children: "Play solo",
-                          }),
-                          Button(h, {
-                            variant: "tertiary",
-                            leadingIcon: "users",
-                            disabled: Boolean(model.busy),
-                            onClick: HostMessage.RequestedConfigure({
-                              mode: "group",
-                            }),
-                            children: "Host on Wi-Fi",
-                          }),
-                        ),
-                    ],
-                  }),
-                  h.aside
-                    .class("card-stack")
-                    .attr("aria-label", "Game setup")
-                    .children(
-                      Card(h, {
-                        children: [
-                          CardHeader(h, [
-                            h.div.class("card-line").children(
-                              CardTitle(h, "Music library"),
-                              Icon(h, "disc", {
-                                size: 16,
-                                className: "text-muted-foreground",
-                              }),
-                            ),
-                            CardDescription(
-                              h,
-                              `${canPlay ? "Choose folders on your Mac." : "Add music from at least two artists to start."} Your original files stay in place.`,
-                            ),
-                          ]),
-                          CardContent(
-                            h,
-                            [
-                              h.p
-                                .class("sr-only")
-                                .attr("role", "status")
-                                .children(
-                                  tracks.length > 0
-                                    ? `${tracks.length} ${tracks.length === 1 ? "track" : "tracks"} from ${artistCount} ${artistCount === 1 ? "artist" : "artists"}`
-                                    : null,
-                                ),
-                              tracks.length > 0 &&
-                                h.div.class("library-counts").children(
-                                  h.div.children(
-                                    h.strong.children(
-                                      tracks.length.toLocaleString(),
-                                    ),
-                                    h.span.children("Tracks"),
-                                  ),
-                                  h.div.children(
-                                    h.strong.children(
-                                      artistCount.toLocaleString(),
-                                    ),
-                                    h.span.children("Artists"),
-                                  ),
-                                ),
-                              info.nativeDialog
-                                ? Button(h, {
-                                    variant: canPlay ? "secondary" : "primary",
-                                    leadingIcon: "folder-open",
-                                    className: "w-full",
-                                    loading: model.busy === "import",
-                                    disabled: Boolean(model.busy),
-                                    onClick: HostMessage.RequestedImport({
-                                      asOneArtist: false,
-                                    }),
-                                    children: "Choose folders",
-                                  })
-                                : h.form
-                                    .class("card-stack")
-                                    .on(
-                                      "submit",
-                                      HostMessage.RequestedImport({
-                                        path: model.folderPath,
-                                        asOneArtist: false,
-                                      }),
-                                      { preventDefault: true },
-                                    )
-                                    .children(
-                                      Field(h, [
-                                        FieldLabel(
-                                          h,
-                                          "folder-path",
-                                          "Folder path",
-                                        ),
-                                        h.input
-                                          .id("folder-path")
-                                          .class(inputBaseClass)
-                                          .attrs({
-                                            name: "path",
-                                            required: "true",
-                                          })
-                                          .value(model.folderPath)
-                                          .on("input", ({ value }) =>
-                                            HostMessage.ChangedFolderPath({
-                                              path: value,
-                                            }),
-                                          ),
-                                      ]),
-                                      Button(h, {
-                                        type: "submit",
-                                        variant: canPlay
-                                          ? "secondary"
-                                          : "primary",
-                                        loading: model.busy === "import",
-                                        disabled: Boolean(model.busy),
-                                        children: "Add folder",
-                                      }),
-                                    ),
-                              model.importFeedback &&
-                                Notice(h, {
-                                  status: model.importFeedback.status,
-                                  children: model.importFeedback.message,
-                                }),
-                            ],
-                            { className: "card-stack" },
-                          ),
-                          tracks.length > 0 &&
-                            CardFooter(
-                              h,
-                              Button(h, {
-                                variant: "ghost",
-                                leadingIcon: "list-music",
-                                onClick: HostMessage.OpenedTracksModal(),
-                                children: "Browse tracks",
-                              }),
-                            ),
-                        ],
-                      }),
-                      Card(h, {
-                        children: [
-                          CardHeader(h, CardTitle(h, "Settings")),
-                          CardContent(
-                            h,
-                            [
-                              OptionField(h, {
-                                id: "rounds",
-                                label: "Rounds",
-                                value: String(model.roundLimit),
-                                disabled: Boolean(model.busy),
-                                description:
-                                  canPlay && tracks.length < model.roundLimit
-                                    ? `Your library has enough tracks for ${tracks.length} rounds.`
-                                    : undefined,
-                                items: [5, 10, 20].map((count) => ({
-                                  value: String(count),
-                                  label: `${count} rounds`,
-                                })),
-                                onChange: (value) => {
-                                  const parsed = Number(value);
-                                  const roundLimit: RoundLimit =
-                                    parsed === 10 || parsed === 20 ? parsed : 5;
-                                  return HostMessage.ChangedRoundLimit({
-                                    roundLimit,
-                                  });
-                                },
-                              }),
-                              SwitchControl(h, {
-                                id: "interface-sounds",
-                                label: "Interface sounds",
-                                checked: model.sound,
-                                onToggle: HostMessage.ToggledSound(),
-                              }),
-                            ],
-                            { className: "card-stack" },
-                          ),
-                        ],
-                      }),
-                    ),
-                )
-              : [
-                  h.div.class("page-heading").children(
-                    h.div.class("grid gap-1.5").children(
-                      h.h1
-                        .class(
-                          mode === "solo" ? "solo-title" : "display-title",
-                        )
-                        .children(gameTitle),
-                      h.p
-                        .class("muted-copy")
-                        .children(
-                          mode === "solo"
-                            ? `Total score · ${soloScore.toLocaleString()} pts`
-                            : `Wi-Fi game · ${room.roundLimit} rounds`,
-                        ),
-                    ),
-                    room.complete
-                      ? mode === "group"
-                        ? newGameButton
-                        : null
-                      : Button(h, {
-                          variant: "ghost",
-                          disabled: Boolean(model.busy),
-                          onClick: HostMessage.OpenedResetModal(),
-                          children: "End game",
-                        }),
+              }),
+
+            LoadFailed: ({ error }) => [
+              Notice(h, { status: "error", children: error }),
+              Card(h, {
+                attrs: { "aria-live": "polite" },
+                children: CardHeader(h, [
+                  CardTitle(h, "Couldn’t open your library"),
+                  CardDescription(
+                    h,
+                    "Reopen the app to reconnect to your library.",
                   ),
-                  h.div
-                    .class(mode === "group" ? "workspace-grid" : undefined)
-                    .children(
-                      h.div.class("card-stack").children(
-                        room.phase === "lobby" && mode === "solo"
-                          ? Card(h, {
-                              children:
-                                model.busy === "round"
-                                  ? CardContent(h, "Loading excerpt…", {
-                                      attrs: { role: "status" },
-                                    })
-                                  : CardContent(
-                                      h,
-                                      Button(h, {
-                                        leadingIcon: "play",
-                                        disabled:
-                                          Boolean(model.busy) ||
-                                          !model.connected,
-                                        onClick:
-                                          HostMessage.RequestedStartRound(),
-                                        children: model.error
-                                          ? "Try again"
-                                          : "Start round",
-                                      }),
-                                    ),
-                            })
-                          : room.phase === "lobby"
-                            ? Card(h, {
-                                children: [
-                                  CardHeader(h, [
-                                    h.div.class("card-line").children(
-                                      CardTitle(h, "Invite players"),
-                                      Badge(h, {
-                                        variant: "dot",
-                                        color: onlineCount ? "emerald" : "gray",
-                                        children: `${onlineCount} connected`,
-                                      }),
-                                    ),
-                                    CardDescription(
-                                      h,
-                                      "Have everyone join the same Wi-Fi and scan this code.",
-                                    ),
-                                  ]),
-                                  CardContent(
-                                    h,
-                                    model.address
-                                      ? h.div.class("invite-layout").children(
-                                          h.div
-                                            .class("qr-code")
-                                            .children(
-                                              QrCode(h, {
-                                                value: model.address,
-                                                size: 152,
-                                                margin: 2,
-                                                title: "Scan to join this game",
-                                              }),
-                                            ),
-                                          h.div
-                                            .class("card-stack min-w-0")
-                                            .children(
-                                              InputCopy(h, {
-                                                props: {
-                                                  value: model.address,
-                                                  label: "Invite link",
-                                                },
-                                              }),
-                                              info.joinUrls.length > 1 &&
-                                                OptionField(h, {
-                                                  id: "network",
-                                                  label: "Network address",
-                                                  value: model.address,
-                                                  items: info.joinUrls.map(
-                                                    (url) => ({
-                                                      value: url,
-                                                      label: new URL(url).host,
-                                                    }),
-                                                  ),
-                                                  onChange: (address) =>
-                                                    HostMessage.ChangedAddress({
-                                                      address,
-                                                    }),
-                                                }),
-                                              h.p
-                                                .class("muted-copy")
-                                                .children(
-                                                  "Wait until everyone is connected, then start the first round.",
-                                                ),
-                                            ),
-                                        )
-                                      : Notice(h, {
-                                          children: [
-                                            "Connect the Mac to Wi-Fi to get an invite link. ",
-                                            Button(h, {
-                                              variant: "ghost",
-                                              size: "compact",
-                                              onClick:
-                                                HostMessage.RequestedRefresh(),
-                                              children: "Refresh",
-                                            }),
-                                          ],
-                                        }),
-                                  ),
-                                  CardFooter(
-                                    h,
-                                    Button(h, {
-                                      leadingIcon: "play",
-                                      loading: model.busy === "round",
-                                      disabled:
-                                        Boolean(model.busy) ||
-                                        !model.connected ||
-                                        !onlineCount,
-                                      onClick:
-                                        HostMessage.RequestedStartRound(),
-                                      children:
-                                        model.busy === "round"
-                                          ? "Loading excerpt"
-                                          : "Start round",
-                                    }),
-                                  ),
-                                ],
+                ]),
+              }),
+            ],
+
+            Connecting: ({ roomError }) => [
+              roomError
+                ? Notice(h, { status: "error", children: roomError })
+                : null,
+              Card(h, {
+                attrs: { "aria-live": "polite" },
+                children: CardHeader(h, CardTitle(h, "Opening your library")),
+              }),
+            ],
+
+            Ready: (ready) => {
+              const errorMessage = ready.error || ready.roomError;
+              const roomMode = ready.room.mode;
+              const soloScore =
+                ready.room.players.find((p) => p.id === SOLO_ID)?.score ?? 0;
+              const gameTitle = ready.room.complete
+                ? "Game complete"
+                : roomMode === "solo"
+                  ? "Solo practice"
+                  : "Listening room";
+              const canUseNextRoundShortcut =
+                ready.room.phase === "reveal" &&
+                !ready.room.complete &&
+                ready.modal === "none";
+
+              return [
+                errorMessage
+                  ? Notice(h, { status: "error", children: errorMessage })
+                  : !ready.connected
+                    ? Notice(h, { children: "Reconnecting to your game…" })
+                    : null,
+                ready.notice
+                  ? Notice(h, {
+                      onDismiss: HostMessage.DismissedNotice(),
+                      children: ready.notice,
+                    })
+                  : null,
+                ...(roomMode === null
+                  ? [
+                      SetupView(h, {
+                        info: ready.info,
+                        busy: ready.busy,
+                        sound: model.sound,
+                        roundLimit: ready.roundLimit,
+                        folderPath: ready.folderPath,
+                        importFeedback: ready.importFeedback,
+                        actions: hostActions,
+                      }),
+                    ]
+                  : [
+                      h.div.class("page-heading").children(
+                        h.div.class("grid gap-1.5").children(
+                          h.h1
+                            .class(
+                              roomMode === "solo"
+                                ? "solo-title"
+                                : "display-title",
+                            )
+                            .children(gameTitle),
+                          h.p
+                            .class("muted-copy")
+                            .children(
+                              roomMode === "solo"
+                                ? `Total score · ${soloScore.toLocaleString()} pts`
+                                : `Wi-Fi game · ${ready.room.roundLimit} rounds`,
+                            ),
+                        ),
+                        ready.room.complete
+                          ? roomMode === "group"
+                            ? Button(h, {
+                                disabled: ready.busy !== "idle",
+                                onClick: HostMessage.RequestedReset(),
+                                children: "New game",
                               })
-                            : Card(h, {
-                                children: [
-                                  CardContent(
-                                    h,
-                                    RoundPanel(h, {
-                                      props: {
-                                        room,
-                                        playerId:
-                                          mode === "solo" ? SOLO_ID : undefined,
-                                        connected: model.connected,
-                                        offset: model.offset,
-                                        locked: model.locked,
-                                      },
-                                      onEmit: {
-                                        Answered: ({ option }) =>
-                                          HostMessage.Answered({ option }),
-                                      },
-                                    }),
-                                    {
-                                      className:
-                                        mode === "solo"
-                                          ? "px-5 pt-5 sm:px-7 sm:pt-7"
-                                          : undefined,
-                                    },
-                                  ),
-                                  room.complete && mode === "solo"
-                                    ? CardFooter(
-                                        h,
-                                        newGameButton,
-                                        "justify-end px-5 pt-5 sm:px-7",
-                                      )
-                                    : (!active && !room.complete) ||
-                                        (active && mode === "group")
-                                      ? CardFooter(
-                                          h,
-                                          active
-                                            ? Button(h, {
-                                                variant: "tertiary",
-                                                disabled: Boolean(model.busy),
-                                                onClick:
-                                                  HostMessage.RequestedEndRound(),
-                                                children: "Reveal artist",
-                                              })
-                                            : Button(h, {
-                                                leadingIcon: "play",
-                                                loading: model.busy === "round",
-                                                disabled: nextRoundDisabled,
-                                                attrs: {
-                                                  "aria-keyshortcuts": "Enter",
-                                                },
-                                                onClick:
-                                                  HostMessage.RequestedStartRound(),
-                                                children:
-                                                  model.busy === "round"
-                                                    ? "Loading excerpt"
-                                                    : "Next round",
-                                              }).onMount(
-                                                NextRoundShortcutMount({
-                                                  active:
-                                                    canUseNextRoundShortcut,
-                                                }),
-                                              ),
-                                          mode === "solo"
-                                            ? "justify-end px-5 pt-5 sm:px-7"
-                                            : undefined,
-                                        )
-                                      : null,
-                                ],
-                              }),
+                            : null
+                          : Button(h, {
+                              variant: "ghost",
+                              disabled: ready.busy !== "idle",
+                              onClick: HostMessage.OpenedResetModal(),
+                              children: "End game",
+                            }),
                       ),
-                      mode === "group" &&
-                        Card(h, {
-                          children: [
-                            CardHeader(h, [
-                              h.div.class("card-line").children(
-                                CardTitle(
-                                  h,
-                                  room.complete ? "Final scores" : "Players",
-                                ),
-                                Badge(h, {
-                                  color: "gray",
-                                  children: String(room.players.length),
+                      h.div
+                        .class(
+                          roomMode === "group" ? "workspace-grid" : undefined,
+                        )
+                        .children(
+                          h.div.class("card-stack").children(
+                            ready.room.phase === "lobby"
+                              ? LobbyCardView(h, {
+                                  mode: roomMode,
+                                  info: ready.info,
+                                  room: ready.room,
+                                  address: ready.address,
+                                  busy: ready.busy,
+                                  connected: ready.connected,
+                                  error: ready.error,
+                                  actions: hostActions,
+                                })
+                              : RoundCardView(h, {
+                                  mode: roomMode,
+                                  room: ready.room,
+                                  connected: ready.connected,
+                                  offset: ready.offset,
+                                  locked: ready.locked,
+                                  busy: ready.busy,
+                                  nextRoundMount: NextRoundShortcutMount({
+                                    active: canUseNextRoundShortcut,
+                                  }),
+                                  actions: hostActions,
                                 }),
-                              ),
-                              room.players.length === 0 &&
-                                CardDescription(
-                                  h,
-                                  "Players appear here as they join.",
-                                ),
-                            ]),
-                            room.players.length > 0 &&
-                              CardContent(
-                                h,
-                                room.phase === "lobby"
-                                  ? h.ul.class("card-stack").children(
-                                      room.players.map((player) => {
-                                        const draft =
-                                          model.renameDrafts[player.id] ??
-                                          player.name;
-                                        return h.li.key(player.id).children(
-                                          h.form
-                                            .class("inline-form")
-                                            .on(
-                                              "submit",
-                                              HostMessage.RequestedRenamePlayer(
-                                                {
-                                                  id: player.id,
-                                                  fallbackName: player.name,
-                                                },
-                                              ),
-                                              { preventDefault: true },
-                                            )
-                                            .children(
-                                              h.input
-                                                .class(inputBaseClass)
-                                                .attrs({
-                                                  "aria-label": `Name for ${player.name}`,
-                                                  name: "name",
-                                                  maxlength: "32",
-                                                  required: "true",
-                                                })
-                                                .value(draft)
-                                                .on("input", ({ value }) =>
-                                                  HostMessage.ChangedRenameDraft(
-                                                    {
-                                                      id: player.id,
-                                                      name: value,
-                                                    },
-                                                  ),
-                                                ),
-                                              Button(h, {
-                                                variant: "ghost",
-                                                type: "submit",
-                                                disabled: Boolean(model.busy),
-                                                children: "Save",
-                                              }),
-                                            ),
-                                        );
-                                      }),
-                                    )
-                                  : Standings(h, { room }),
-                              ),
-                          ],
-                        }),
-                    ),
-                ],
-        ),
-        model.showTracksModal && info
-          ? Modal(h, {
-              title: "Music library",
-              description: `${tracks.length} tracks from ${artistCount} artists`,
-              size: "lg",
-              onClose: HostMessage.ClosedModals(),
-              children: [
-                info.nativeDialog &&
-                  h.div.children(
-                    Button(h, {
-                      variant: "secondary",
-                      leadingIcon: "folder-open",
-                      disabled: Boolean(model.busy),
-                      onClick: HostMessage.RequestedImport({
-                        asOneArtist: true,
-                      }),
-                      children: "Import as one artist",
-                    }),
-                  ),
-                Table(h, {
-                  ariaLabel: "Library tracks",
-                  children: [
-                    TableHeader(
-                      h,
-                      TableRow(h, {
-                        header: true,
-                        children: [
-                          TableHead(h, "Track"),
-                          TableHead(h, "Format"),
-                          TableHead(
-                            h,
-                            h.span.class("sr-only").children("Actions"),
                           ),
-                        ],
-                      }),
-                    ),
-                    TableBody(
-                      h,
-                      tracks.map((track) =>
-                        TableRow(h, {
-                          key: track.id,
-                          children: [
-                            TableCell(
-                              h,
-                              [
-                                h.div
-                                  .class("text-foreground")
-                                  .children(track.title),
-                                h.div
-                                  .class("text-muted-foreground")
-                                  .children(track.artist),
-                              ],
-                              "wrap-anywhere",
-                            ),
-                            TableCell(
-                              h,
-                              Badge(h, {
-                                color: "gray",
-                                size: "compact",
-                                children: track.format.toUpperCase(),
-                              }),
-                            ),
-                            TableCell(
-                              h,
-                              Button(h, {
-                                variant: "ghost",
-                                size: "compact",
-                                disabled: Boolean(model.busy),
-                                attrs: {
-                                  "aria-label": `Remove ${track.title}, ${track.artist}, ${track.format}`,
-                                },
-                                onClick: HostMessage.RequestedRemoveTrack({
-                                  id: track.id,
-                                }),
-                                children: "Remove",
-                              }),
-                              "text-right",
-                            ),
-                          ],
-                        }),
-                      ),
-                    ),
-                  ],
-                }),
-              ],
+                          roomMode === "group" &&
+                            GroupSidebarView(h, {
+                              room: ready.room,
+                              busy: ready.busy,
+                              renameDrafts: ready.renameDrafts,
+                              actions: hostActions,
+                            }),
+                        ),
+                    ]),
+              ];
+            },
+          }),
+        ),
+        session._tag === "Ready" && session.modal === "tracks"
+          ? TracksModalView(h, {
+              info: session.info,
+              busy: session.busy,
+              actions: hostActions,
             })
           : null,
-        model.showResetModal
-          ? Modal(h, {
-              title: "End this game?",
-              description:
-                "The room will close and the current scores will be cleared.",
-              onClose: HostMessage.ClosedModals(),
-              children: null,
-              footer: [
-                Button(h, {
-                  variant: "secondary",
-                  onClick: HostMessage.ClosedModals(),
-                  children: "Keep playing",
-                }),
-                Button(h, {
-                  variant: "destructive",
-                  loading: model.busy === "reset",
-                  onClick: HostMessage.RequestedReset(),
-                  children: "End game",
-                }),
-              ],
+        session._tag === "Ready" && session.modal === "reset"
+          ? ResetModalView(h, {
+              busy: session.busy,
+              actions: hostActions,
             })
           : null,
       );
