@@ -14,8 +14,10 @@ permissions:
 
 jobs:
   check:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # Apple Silicon, like the app. `electrobun prepare` fetches the
+    # platform devkit that tsconfig.json extends.
+    runs-on: macos-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
 
@@ -29,6 +31,7 @@ jobs:
           node-version: 26
 
       - run: bun install --frozen-lockfile
+      - run: bun run prepare:desktop
       - run: bun run typecheck
       - run: bun test tests
-      - run: bun run build:web
+      - run: bun run build
