@@ -11,7 +11,7 @@ bun run dev
 
 ## Map
 
-`src/desktop/index.ts` starts the app. It opens one window onto a Bun server, `src/host/server.ts`. That server holds the track index (`src/host/library.ts`, SQLite), the game (`src/shared/game.ts`, XState, memory only), and a host token. `app/routes/host.tsx` is the window. `app/routes/player.tsx` is `/join`, the page a phone loads. `app/fluid/` is a local copy of Fluid Functionalism.
+`src/desktop/index.ts` starts the app. It opens one window onto a Bun server, `src/host/server.ts`. That server holds the track index (`src/host/library.ts`, SQLite + Effect `LibraryService`), the game (`src/shared/game.ts`, Effect v4 `GameRoom` service + `src/shared/protocol.ts` Schemas, memory only), and a host token. The UI is built with Effect UI (`app/root.ts`, `app/pages/host-page.ts` for the host window, `app/pages/player-page.ts` for `/join` on phones). `app/fluid/theme.css` carries the Fluid Functionalism design tokens.
 
 The index stores paths. Removing a track deletes the row and leaves the file where it is.
 
@@ -47,4 +47,4 @@ The desktop server listens on 4317. `NTA_PORT` and `NTA_DATA_DIR` set the port a
 
 MIT, see [LICENSE](LICENSE).
 
-`app/fluid/` is source from the [Fluid Functionalism registry](https://github.com/mickadesign/fluid-functionalism/tree/7e6ae290dd8f5a7657ae4a433a42e165bac3ece4). The local copies use relative imports, adapt the Card links for React Router, and compose the registry theme for the app. Fluid’s [MIT license and copyright notice](app/fluid/LICENSE) accompany the source.
+`app/fluid/theme.css` is derived from the [Fluid Functionalism registry](https://github.com/mickadesign/fluid-functionalism/tree/7e6ae290dd8f5a7657ae4a433a42e165bac3ece4) and composes the registry theme for the app. Fluid’s [MIT license and copyright notice](app/fluid/LICENSE) accompany the source.
