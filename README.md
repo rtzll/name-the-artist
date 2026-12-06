@@ -2,6 +2,10 @@
 
 A Mac plays a clip from your library. You name the artist. Friends on the same network can join.
 
+![The Mac host window mid-round next to two phones: one player choosing between four artists, another seeing the reveal with a correct answer](docs/screenshots/overview.png)
+
+<sub>Demo library with made-up artists.</sub>
+
 Apple Silicon, Node.js 22.22 or newer, Bun 1.4.4. The first desktop build downloads the Electrobun version in [hutch.config.ts](hutch.config.ts).
 
 ```sh
