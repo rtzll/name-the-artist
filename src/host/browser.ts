@@ -11,4 +11,6 @@ const host = await startHost({
   diagnostics: true,
   port: Number(process.env.NTA_PORT || 4318),
 });
-console.log("NTA_HOST_URL=" + host.hostUrl);
+// NTA_MUTE=1 hands out a host URL that plays no sound, for automated testing.
+const mute = process.env.NTA_MUTE === "1" ? "&mute=1" : "";
+console.log("NTA_HOST_URL=" + host.hostUrl + mute);

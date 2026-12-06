@@ -99,6 +99,9 @@ export default function Host() {
   const [roundLimit, setRoundLimit] = useState(5);
   const [address, setAddress] = useState("");
   const [sound, setSound] = useState(true);
+  // Silences clips and interface sounds for this tab (`#host=…&mute=1`), for
+  // automated testing. Leaves the saved sound setting alone.
+  const [muted, setMuted] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
   const audio = useRef<HTMLAudioElement>(null);
   const nextRoundButton = useRef<HTMLButtonElement>(null);
@@ -128,18 +131,19 @@ export default function Host() {
   }, [canUseNextRoundShortcut]);
 
   useEffect(() => {
-    const host =
-      new URLSearchParams(location.hash.slice(1)).get("host") ||
-      sessionStorage.getItem("nta-host") ||
-      "";
+    const params = new URLSearchParams(location.hash.slice(1));
+    const host = params.get("host") || sessionStorage.getItem("nta-host") || "";
+    if (params.get("mute") === "1") sessionStorage.setItem("nta-mute", "1");
+    const mute = sessionStorage.getItem("nta-mute") === "1";
     if (host) {
       sessionStorage.setItem("nta-host", host);
       history.replaceState(null, "", location.pathname);
     }
     setToken(host);
+    setMuted(mute);
     const enabled = localStorage.getItem(interfaceSoundsKey) !== "off";
     setSound(enabled);
-    setEnabled(enabled);
+    setEnabled(enabled && !mute);
   }, []);
 
   function api<T = unknown>(path: string, body?: unknown) {
@@ -308,7 +312,7 @@ export default function Host() {
 
   return (
     <main className="host-app" data-game-mode={mode ?? undefined}>
-      <audio ref={audio} preload="auto" />
+      <audio ref={audio} preload="auto" muted={muted} />
       <ParticleOrb
         playing={active}
         endsAt={room?.endsAt ?? 0}
@@ -580,7 +584,7 @@ export default function Host() {
                     onToggle={() => {
                       const enabled = !sound;
                       setSound(enabled);
-                      setEnabled(enabled);
+                      setEnabled(enabled && !muted);
                       localStorage.setItem(
                         interfaceSoundsKey,
                         enabled ? "on" : "off",

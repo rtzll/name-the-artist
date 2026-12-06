@@ -39,7 +39,7 @@ Guesses are WebSocket messages, `{ type: "answer" }`, checked against the open r
 
 `bun run dev:bundled` skips Vite. Also: `bun run typecheck`, `bun test`, `bun run build`, `bun run package`.
 
-`bun run fixtures` needs ffmpeg and writes `.dev-data/fixture-library`. `bun run build:web` then `bun run serve:browser` uses port 4318 and `.dev-data/browser`, and prints `NTA_HOST_URL`. That URL is the host.
+`bun run fixtures` needs ffmpeg and writes `.dev-data/fixture-library`. `bun run build:web` then `bun run serve:browser` uses port 4318 and `.dev-data/browser`, and prints `NTA_HOST_URL`. That URL is the host. With `NTA_MUTE=1` the printed URL ends in `&mute=1`, and that tab plays no clips or interface sounds.
 
 The desktop server listens on 4317. `NTA_PORT` and `NTA_DATA_DIR` set the port and the library directory. A dev build logs host failures with the operation and the stage: the terminal for the desktop app, the browser console for `serve:browser`.
 
