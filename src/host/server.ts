@@ -9,7 +9,7 @@ import {
   makeGameRoom,
   publicState,
   SOLO_ID,
-  type GameSnapshot,
+  type GameState,
   type Round,
 } from "../shared/game";
 import {
@@ -77,8 +77,8 @@ export async function startHost(options: {
         .filter((id): id is string => Boolean(id)),
     );
 
-  const toRoomState = (snap: GameSnapshot): RoomState => ({
-    ...publicState(snap.phase, snap.context),
+  const toRoomState = (snap: GameState): RoomState => ({
+    ...publicState(snap),
     serverNow: Date.now(),
     connected: [...connected()],
   });
@@ -86,7 +86,7 @@ export async function startHost(options: {
   const currentSnapshot = () => Effect.runPromise(room.snapshot);
   const currentState = async () => toRoomState(await currentSnapshot());
 
-  const broadcastSnapshot = (snap: GameSnapshot) => {
+  const broadcastSnapshot = (snap: GameState) => {
     const payload = JSON.stringify({ type: "state", state: toRoomState(snap) });
     for (const ws of sockets) {
       ws.send(payload);
@@ -151,7 +151,11 @@ export async function startHost(options: {
           if (Option.isNone(decoded)) return fail("Invalid request");
           const body = decoded.value;
           const snapshot = await currentSnapshot();
-          if (body.invite !== invite || snapshot.context.mode !== "group")
+          if (
+            body.invite !== invite ||
+            snapshot._tag === "Setup" ||
+            snapshot.mode !== "group"
+          )
             return fail(
               "This invitation has expired. Scan the current QR code.",
               403,
@@ -161,7 +165,7 @@ export async function startHost(options: {
               ? players.get(body.token)
               : undefined;
           if (existing) return json({ id: existing, token: body.token });
-          if (snapshot.phase !== "lobby")
+          if (snapshot._tag !== "Lobby")
             return fail(
               "This game has started. Ask the host to open a new room.",
               409,
@@ -198,7 +202,7 @@ export async function startHost(options: {
             const body = decoded.value;
             const tracks = library.all();
             const snapshot = await currentSnapshot();
-            if (snapshot.context.mode || importing)
+            if (snapshot._tag !== "Setup" || importing)
               return fail("Finish setting up the current game first", 409);
             if (body.mode !== "solo" && body.mode !== "group")
               return fail("Choose a game mode");
@@ -236,7 +240,7 @@ export async function startHost(options: {
             if (Option.isNone(decoded)) return fail("Invalid request");
             const body = decoded.value;
             const snapshot = await currentSnapshot();
-            if (snapshot.context.mode || importing)
+            if (snapshot._tag !== "Setup" || importing)
               return fail("Finish the current game or import first", 409);
             importing = true;
             srv.timeout(req, 0);
@@ -257,7 +261,7 @@ export async function startHost(options: {
             if (Option.isNone(decoded)) return fail("Invalid request");
             const body = decoded.value;
             const snapshot = await currentSnapshot();
-            if (snapshot.context.mode || importing)
+            if (snapshot._tag !== "Setup" || importing)
               return fail("Finish the current game or import first", 409);
             if (
               !Array.isArray(body.paths) ||
@@ -282,7 +286,7 @@ export async function startHost(options: {
             const decoded = decodeRemoveTrack(await req.json());
             if (Option.isNone(decoded)) return fail("Invalid request");
             const snapshot = await currentSnapshot();
-            if (snapshot.context.mode || importing)
+            if (snapshot._tag !== "Setup" || importing)
               return fail("Finish the current game or import first", 409);
             library.remove(String(decoded.value.id));
             return json({ ok: true });
@@ -305,14 +309,12 @@ export async function startHost(options: {
             if (Option.isNone(decoded)) return fail("Invalid request");
             const body = decoded.value;
             const snapshot = await currentSnapshot();
-            const { mode, played, roundLimit } = snapshot.context;
-            if (
-              !mode ||
-              snapshot.phase === "playing" ||
-              played.length >= roundLimit
-            )
+            if (snapshot._tag !== "Lobby" && snapshot._tag !== "Reveal")
               return fail("A round cannot start right now", 409);
-            if (mode === "group" && !connected().size)
+            const played = snapshot._tag === "Reveal" ? snapshot.played : [];
+            if (played.length >= snapshot.roundLimit)
+              return fail("A round cannot start right now", 409);
+            if (snapshot.mode === "group" && !connected().size)
               return fail("Wait for at least one player to connect", 409);
             const tracks = library.all();
             const skipped = Array.isArray(body.skip)
@@ -363,7 +365,7 @@ export async function startHost(options: {
             if (
               !pending ||
               decoded.value.id !== pending.id ||
-              snapshot.phase === "playing"
+              snapshot._tag === "Playing"
             )
               return fail("Round was not prepared", 409);
             const roundToStart = pending;
@@ -513,16 +515,14 @@ export async function startHost(options: {
 
         void (async () => {
           const before = await currentSnapshot();
+          if (before._tag === "Setup") return;
           const playerId =
-            ws.data.host && before.context.mode === "solo"
+            ws.data.host && before.mode === "solo"
               ? SOLO_ID
               : ws.data.playerId;
-          if (!playerId || (!ws.data.host && !before.context.players[playerId]))
+          if (!playerId || (!ws.data.host && !before.players[playerId]))
             return;
-          if (
-            before.phase !== "playing" ||
-            msg.roundId !== before.context.round?.id
-          ) {
+          if (before._tag !== "Playing" || msg.roundId !== before.round.id) {
             ws.send(
               JSON.stringify({ type: "error", error: "This round has ended." }),
             );
@@ -531,7 +531,10 @@ export async function startHost(options: {
           const after = await Effect.runPromise(
             room.answer(playerId, msg.option, Date.now()),
           );
-          const answer = after.context.answers[playerId];
+          const answer =
+            after._tag === "Playing" || after._tag === "Reveal"
+              ? after.answers[playerId]
+              : undefined;
           if (answer) {
             ws.send(JSON.stringify({ type: "locked", option: answer.option }));
           } else {

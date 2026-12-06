@@ -27,257 +27,319 @@ export const SOLO_ID = "solo";
 const CORRECT_ANSWER_POINTS = 800;
 const MAX_SPEED_BONUS = 200;
 
-export interface GameContext {
-  readonly mode: GameMode | null;
+export interface SetupState {
+  readonly _tag: "Setup";
+}
+
+export interface LobbyState {
+  readonly _tag: "Lobby";
+  readonly mode: GameMode;
+  readonly roundLimit: number;
+  readonly players: Readonly<Record<string, Player>>;
+}
+
+export interface PlayingState {
+  readonly _tag: "Playing";
+  readonly mode: GameMode;
   readonly roundLimit: number;
   readonly played: readonly string[];
   readonly players: Readonly<Record<string, Player>>;
-  readonly round: Round | null;
+  readonly round: Round;
+  readonly answers: Readonly<Record<string, RoundAnswer>>;
+  readonly startedAt: number;
+  readonly endsAt: number;
+}
+
+export interface RevealState {
+  readonly _tag: "Reveal";
+  readonly mode: GameMode;
+  readonly roundLimit: number;
+  readonly played: readonly string[];
+  readonly players: Readonly<Record<string, Player>>;
+  readonly round: Round;
   readonly answers: Readonly<Record<string, RoundAnswer>>;
   readonly startedAt: number;
   readonly endsAt: number;
   readonly timedOut: boolean;
 }
 
-export interface GameSnapshot {
-  readonly phase: GamePhase;
-  readonly context: GameContext;
-}
+export type GameState = SetupState | LobbyState | PlayingState | RevealState;
 
-export function emptyGameContext(): GameContext {
-  return {
-    mode: null,
-    roundLimit: 0,
-    played: [],
-    players: {},
-    round: null,
-    answers: {},
-    startedAt: 0,
-    endsAt: 0,
-    timedOut: false,
-  };
-}
-
-export function initialGameSnapshot(): GameSnapshot {
-  return {
-    phase: "lobby",
-    context: emptyGameContext(),
-  };
-}
+export const initialGameState: GameState = { _tag: "Setup" };
 
 export function configureGame(
-  state: GameSnapshot,
+  state: GameState,
   mode: GameMode,
   roundLimit: number,
-): GameSnapshot {
-  if (state.phase !== "lobby" || state.context.mode !== null) {
+): GameState {
+  if (state._tag !== "Setup") {
     return state;
   }
   const players: Record<string, Player> =
     mode === "solo" ? { [SOLO_ID]: { id: SOLO_ID, name: "You", score: 0 } } : {};
   return {
-    phase: "lobby",
-    context: {
-      ...state.context,
-      mode,
-      roundLimit,
-      players,
-    },
+    _tag: "Lobby",
+    mode,
+    roundLimit,
+    players,
   };
 }
 
 export function joinPlayer(
-  state: GameSnapshot,
+  state: GameState,
   id: string,
   name: string,
-): GameSnapshot {
+): GameState {
+  if (state._tag === "Setup") {
+    return state;
+  }
   return {
     ...state,
-    context: {
-      ...state.context,
-      players: {
-        ...state.context.players,
-        [id]: state.context.players[id] ?? { id, name, score: 0 },
-      },
+    players: {
+      ...state.players,
+      [id]: state.players[id] ?? { id, name, score: 0 },
     },
   };
 }
 
 export function renamePlayer(
-  state: GameSnapshot,
+  state: GameState,
   id: string,
   name: string,
-): GameSnapshot {
-  const existing = state.context.players[id];
+): GameState {
+  if (state._tag === "Setup") {
+    return state;
+  }
+  const existing = state.players[id];
   if (!existing) {
     return state;
   }
   return {
     ...state,
-    context: {
-      ...state.context,
-      players: {
-        ...state.context.players,
-        [id]: { ...existing, name },
-      },
+    players: {
+      ...state.players,
+      [id]: { ...existing, name },
     },
   };
 }
 
 export function startRound(
-  state: GameSnapshot,
+  state: GameState,
   round: Round,
   now: number,
-): GameSnapshot {
-  if (
-    state.phase === "playing" ||
-    !state.context.mode ||
-    state.context.played.length >= state.context.roundLimit ||
-    state.context.played.includes(round.trackId)
-  ) {
+): GameState {
+  if (state._tag !== "Lobby" && state._tag !== "Reveal") {
+    return state;
+  }
+  const played = state._tag === "Reveal" ? state.played : [];
+  if (played.length >= state.roundLimit || played.includes(round.trackId)) {
     return state;
   }
   return {
-    phase: "playing",
-    context: {
-      ...state.context,
-      round,
-      played: [...state.context.played, round.trackId],
-      answers: {},
-      startedAt: now,
-      endsAt: now + ROUND_MS,
-      timedOut: false,
-    },
+    _tag: "Playing",
+    mode: state.mode,
+    roundLimit: state.roundLimit,
+    played: [...played, round.trackId],
+    players: state.players,
+    round,
+    answers: {},
+    startedAt: now,
+    endsAt: now + ROUND_MS,
   };
 }
 
 export function submitAnswer(
-  state: GameSnapshot,
+  state: GameState,
   id: string,
   option: string,
   now: number,
-): GameSnapshot {
-  const { answers, endsAt, mode, players, round, startedAt } = state.context;
-  const player = players[id];
+): GameState {
+  if (state._tag !== "Playing") {
+    return state;
+  }
+  const player = state.players[id];
   if (
-    state.phase !== "playing" ||
-    !round ||
     !player ||
-    answers[id] ||
-    now >= endsAt ||
-    !round.options.includes(option)
+    state.answers[id] ||
+    now >= state.endsAt ||
+    !state.round.options.includes(option)
   ) {
     return state;
   }
-  const elapsedMs = Math.max(0, now - startedAt);
+  const elapsedMs = Math.max(0, now - state.startedAt);
   const points =
-    option === round.artist
+    option === state.round.artist
       ? CORRECT_ANSWER_POINTS +
         Math.round(MAX_SPEED_BONUS * (1 - elapsedMs / ROUND_MS))
       : 0;
+
+  const answers: Readonly<Record<string, RoundAnswer>> = {
+    ...state.answers,
+    [id]: { option, points, elapsedMs },
+  };
+  const players: Readonly<Record<string, Player>> = {
+    ...state.players,
+    [id]: { ...player, score: player.score + points },
+  };
+
+  if (state.mode === "solo") {
+    return {
+      _tag: "Reveal",
+      mode: state.mode,
+      roundLimit: state.roundLimit,
+      played: state.played,
+      players,
+      round: state.round,
+      answers,
+      startedAt: state.startedAt,
+      endsAt: state.endsAt,
+      timedOut: false,
+    };
+  }
   return {
-    phase: mode === "solo" ? "reveal" : "playing",
-    context: {
-      ...state.context,
-      answers: {
-        ...answers,
-        [id]: { option, points, elapsedMs },
-      },
-      players: {
-        ...players,
-        [id]: { ...player, score: player.score + points },
-      },
-    },
+    ...state,
+    answers,
+    players,
   };
 }
 
-export function endRound(state: GameSnapshot): GameSnapshot {
-  if (state.phase !== "playing") {
+export function endRound(state: GameState): GameState {
+  if (state._tag !== "Playing") {
     return state;
   }
   return {
-    phase: "reveal",
-    context: state.context,
+    _tag: "Reveal",
+    mode: state.mode,
+    roundLimit: state.roundLimit,
+    played: state.played,
+    players: state.players,
+    round: state.round,
+    answers: state.answers,
+    startedAt: state.startedAt,
+    endsAt: state.endsAt,
+    timedOut: false,
   };
 }
 
-export function timeoutRound(
-  state: GameSnapshot,
-  roundId: string,
-): GameSnapshot {
-  if (state.phase !== "playing" || state.context.round?.id !== roundId) {
+export function timeoutRound(state: GameState, roundId: string): GameState {
+  if (state._tag !== "Playing" || state.round.id !== roundId) {
     return state;
   }
   return {
-    phase: "reveal",
-    context: {
-      ...state.context,
-      timedOut: true,
-    },
+    _tag: "Reveal",
+    mode: state.mode,
+    roundLimit: state.roundLimit,
+    played: state.played,
+    players: state.players,
+    round: state.round,
+    answers: state.answers,
+    startedAt: state.startedAt,
+    endsAt: state.endsAt,
+    timedOut: true,
   };
 }
 
-export function resetGame(): GameSnapshot {
-  return initialGameSnapshot();
+export function resetGame(): GameState {
+  return initialGameState;
 }
 
-export function publicState(phase: GamePhase, context: GameContext): PublicState {
-  return {
-    phase,
-    mode: context.mode,
-    roundNumber: context.played.length,
-    roundLimit: context.roundLimit,
-    complete:
-      phase === "reveal" && context.played.length === context.roundLimit,
-    startedAt: context.startedAt,
-    endsAt: context.endsAt,
-    players: Object.values(context.players).map((player) => ({
-      ...player,
-      score:
-        player.score -
-        (phase === "playing" ? (context.answers[player.id]?.points ?? 0) : 0),
-      answered: Boolean(context.answers[player.id]),
-    })),
-    round: context.round
-      ? { id: context.round.id, options: context.round.options }
-      : null,
-    reveal:
-      phase === "reveal" && context.round
-        ? {
-            artist: context.round.artist,
-            title: context.round.title,
-            answers: context.answers,
-            timedOut: context.timedOut,
-          }
-        : null,
-  };
+export function publicState(state: GameState): PublicState {
+  switch (state._tag) {
+    case "Setup":
+      return {
+        phase: "lobby",
+        mode: null,
+        roundNumber: 0,
+        roundLimit: 0,
+        complete: false,
+        startedAt: 0,
+        endsAt: 0,
+        players: [],
+        round: null,
+        reveal: null,
+      };
+    case "Lobby":
+      return {
+        phase: "lobby",
+        mode: state.mode,
+        roundNumber: 0,
+        roundLimit: state.roundLimit,
+        complete: false,
+        startedAt: 0,
+        endsAt: 0,
+        players: Object.values(state.players).map((player) => ({
+          ...player,
+          answered: false,
+        })),
+        round: null,
+        reveal: null,
+      };
+    case "Playing":
+      return {
+        phase: "playing",
+        mode: state.mode,
+        roundNumber: state.played.length,
+        roundLimit: state.roundLimit,
+        complete: false,
+        startedAt: state.startedAt,
+        endsAt: state.endsAt,
+        players: Object.values(state.players).map((player) => ({
+          ...player,
+          score: player.score - (state.answers[player.id]?.points ?? 0),
+          answered: Boolean(state.answers[player.id]),
+        })),
+        round: { id: state.round.id, options: state.round.options },
+        reveal: null,
+      };
+    case "Reveal":
+      return {
+        phase: "reveal",
+        mode: state.mode,
+        roundNumber: state.played.length,
+        roundLimit: state.roundLimit,
+        complete: state.played.length === state.roundLimit,
+        startedAt: state.startedAt,
+        endsAt: state.endsAt,
+        players: Object.values(state.players).map((player) => ({
+          ...player,
+          answered: Boolean(state.answers[player.id]),
+        })),
+        round: { id: state.round.id, options: state.round.options },
+        reveal: {
+          artist: state.round.artist,
+          title: state.round.title,
+          answers: state.answers,
+          timedOut: state.timedOut,
+        },
+      };
+  }
 }
 
 export interface GameRoomApi {
-  readonly snapshot: Effect.Effect<GameSnapshot>;
-  readonly changes: Stream.Stream<GameSnapshot>;
+  readonly snapshot: Effect.Effect<GameState>;
+  readonly changes: Stream.Stream<GameState>;
   readonly configure: (
     mode: GameMode,
     roundLimit: number,
-  ) => Effect.Effect<GameSnapshot>;
-  readonly join: (id: string, name: string) => Effect.Effect<GameSnapshot>;
-  readonly rename: (id: string, name: string) => Effect.Effect<GameSnapshot>;
-  readonly start: (round: Round, now?: number) => Effect.Effect<GameSnapshot>;
+  ) => Effect.Effect<GameState>;
+  readonly join: (id: string, name: string) => Effect.Effect<GameState>;
+  readonly rename: (id: string, name: string) => Effect.Effect<GameState>;
+  readonly start: (round: Round, now?: number) => Effect.Effect<GameState>;
   readonly answer: (
     id: string,
     option: string,
     now?: number,
-  ) => Effect.Effect<GameSnapshot>;
-  readonly end: Effect.Effect<GameSnapshot>;
-  readonly reset: Effect.Effect<GameSnapshot>;
+  ) => Effect.Effect<GameState>;
+  readonly end: Effect.Effect<GameState>;
+  readonly reset: Effect.Effect<GameState>;
 }
 
 export function makeGameRoom(): Effect.Effect<GameRoomApi, never, Scope.Scope> {
   return Effect.gen(function* () {
     const scope = yield* Scope.Scope;
-    const stateRef = yield* Ref.make<GameSnapshot>(initialGameSnapshot());
+    const stateRef = yield* Ref.make<GameState>(initialGameState);
     const timerRef = yield* Ref.make<Fiber.Fiber<void> | null>(null);
-    const changesPubSub = yield* PubSub.unbounded<GameSnapshot>();
+    const changesPubSub = yield* PubSub.unbounded<GameState>();
 
     const cancelTimer = Ref.getAndSet(timerRef, null).pipe(
       Effect.flatMap((fiber) => (fiber ? Fiber.interrupt(fiber) : Effect.void)),
@@ -288,16 +350,16 @@ export function makeGameRoom(): Effect.Effect<GameRoomApi, never, Scope.Scope> {
     );
 
     const publishIfChanged = (
-      previous: GameSnapshot,
-      next: GameSnapshot,
-    ): Effect.Effect<GameSnapshot> =>
+      previous: GameState,
+      next: GameState,
+    ): Effect.Effect<GameState> =>
       previous === next
         ? Effect.succeed(next)
         : PubSub.publish(changesPubSub, next).pipe(Effect.as(next));
 
     const update = (
-      fn: (state: GameSnapshot) => GameSnapshot,
-    ): Effect.Effect<GameSnapshot> =>
+      fn: (state: GameState) => GameState,
+    ): Effect.Effect<GameState> =>
       Ref.modify(stateRef, (previous) => {
         const next = fn(previous);
         return [[previous, next] as const, next];
@@ -316,7 +378,7 @@ export function makeGameRoom(): Effect.Effect<GameRoomApi, never, Scope.Scope> {
         yield* Ref.set(timerRef, fiber);
       });
 
-    const api: GameRoomApi = {
+    return {
       snapshot: Ref.get(stateRef),
       changes: Stream.fromPubSub(changesPubSub),
       configure: (mode, roundLimit) =>
@@ -325,42 +387,38 @@ export function makeGameRoom(): Effect.Effect<GameRoomApi, never, Scope.Scope> {
       rename: (id, name) => update((state) => renamePlayer(state, id, name)),
       start: (round, now) =>
         Effect.gen(function* () {
-          const timestamp =
-            now ?? (yield* Clock.currentTimeMillis);
+          const timestamp = now ?? (yield* Clock.currentTimeMillis);
           const next = yield* update((state) =>
             startRound(state, round, timestamp),
           );
-          if (next.phase === "playing" && next.context.round?.id === round.id) {
+          if (next._tag === "Playing" && next.round.id === round.id) {
             yield* scheduleTimeout(round.id);
           }
           return next;
         }),
       answer: (id, option, now) =>
         Effect.gen(function* () {
-          const timestamp =
-            now ?? (yield* Clock.currentTimeMillis);
+          const timestamp = now ?? (yield* Clock.currentTimeMillis);
           const next = yield* update((state) =>
             submitAnswer(state, id, option, timestamp),
           );
-          if (next.phase === "reveal") {
+          if (next._tag === "Reveal") {
             yield* cancelTimer;
           }
           return next;
         }),
       end: Effect.gen(function* () {
         const next = yield* update(endRound);
-        if (next.phase === "reveal") {
+        if (next._tag === "Reveal") {
           yield* cancelTimer;
         }
         return next;
       }),
       reset: Effect.gen(function* () {
         yield* cancelTimer;
-        return yield* update(() => resetGame());
+        return yield* update(resetGame);
       }),
     };
-
-    return api;
   });
 }
 
