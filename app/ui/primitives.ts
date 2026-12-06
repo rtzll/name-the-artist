@@ -117,10 +117,10 @@ export function Button<M, C extends View.Input<M, any>>(
     h.span
       .attr("aria-hidden", "true")
       .class(
-        "absolute inset-px rounded-[inherit] transition-[box-shadow,background-color] [transition-duration:180ms,80ms] [transition-timing-function:cubic-bezier(0.23,1,0.32,1),ease] group-active:[transition-duration:80ms,80ms]",
+        "pointer-events-none absolute inset-px rounded-[inherit] transition-[box-shadow,background-color] [transition-duration:180ms,80ms] [transition-timing-function:cubic-bezier(0.23,1,0.32,1),ease] group-active:[transition-duration:80ms,80ms]",
         bgClass,
       ),
-    h.span.class("relative inline-flex items-center justify-center gap-[inherit]").children(
+    h.span.class("pointer-events-none relative inline-flex items-center justify-center gap-[inherit]").children(
       loading
         ? [
             h.span
@@ -423,7 +423,7 @@ export function OptionField<M>(
     h.div.class("relative").children(
       h.select
         .id(options.id)
-        .class(`${inputBaseClass} appearance-none pr-8 cursor-pointer`)
+        .class(inputBaseClass, "appearance-none [-webkit-appearance:none] pr-8 cursor-pointer")
         .value(options.value)
         .disabled(Boolean(options.disabled))
         .on("change", ({ value }) => options.onChange(value))
