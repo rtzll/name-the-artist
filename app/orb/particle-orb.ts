@@ -10,8 +10,9 @@ const vertexShader = `
 precision highp float;
 attribute vec3 aDir;
 attribute float aSeed;
-uniform float uTime, uBass, uMid, uHigh, uUrgency, uPx;
-uniform vec2 uScale, uRot, uCenter;
+uniform float uTime, uBass, uMid, uHigh, uUrgency, uPx, uHover;
+uniform vec2 uScale, uRot, uCenter, uPointer;
+uniform vec3 uPulse;
 varying float vAlpha, vSpark;
 vec3 mod289(vec3 x){return x-floor(x*(1./289.))*289.;}
 vec4 mod289(vec4 x){return x-floor(x*(1./289.))*289.;}
@@ -54,11 +55,29 @@ void main(){
   vec3 p = turn(d * r);
   vec3 n = turn(d);
   float persp = 3.4 / (3.4 - p.z);
-  gl_Position = vec4(uCenter + p.xy * persp * uScale, 0.0, 1.0);
+  vec2 proj = p.xy * persp;
+
+  // Interactive cursor parting + click ripple wave across the sphere.
+  vec2 delta = proj - uPointer;
+  float dist = length(delta);
+  float front = smoothstep(-0.35, 0.85, n.z);
+  float push = smoothstep(0.62, 0.0, dist) * uHover;
+  proj += (delta / max(dist, 0.04)) * push * 0.18 * (0.45 + 0.55 * front);
+
+  vec2 pDelta = proj - uPulse.xy;
+  float pDist = length(pDelta);
+  float wave = exp(-pow((pDist - uPulse.z * 2.4) * 5.2, 2.0)) * (1.0 - uPulse.z) * step(0.001, uPulse.z);
+  proj += (pDelta / max(pDist, 0.04)) * wave * 0.14;
+
+  gl_Position = vec4(uCenter + proj * uScale, 0.0, 1.0);
   float rim = 1.0 - abs(n.z);
-  vAlpha = (0.10 + 0.9 * pow(rim, 3.0)) * (0.75 + 0.25 * n.z) * (0.8 + uBass * 0.5);
-  vSpark = step(0.996 - uHigh * 0.012, hash(aSeed * 311.0 + floor(t * 12.0)));
-  gl_PointSize = uPx * (1.0 + aSeed * 0.7 + vSpark * 1.2) * persp;
+  float glow = push * 0.85 * (0.5 + 0.5 * front) + wave * 1.1;
+  vAlpha = (0.10 + 0.9 * pow(rim, 3.0) + glow * 0.5) * (0.75 + 0.25 * n.z) * (0.8 + uBass * 0.5 + glow * 0.35);
+  vSpark = max(
+    step(0.996 - uHigh * 0.012 - push * 0.03 - wave * 0.04, hash(aSeed * 311.0 + floor(t * 12.0))),
+    wave * 0.65
+  );
+  gl_PointSize = uPx * (1.0 + aSeed * 0.7 + vSpark * 1.2 + push * 0.35 + wave * 0.45) * persp;
 }`;
 
 const fragmentShader = `
@@ -95,6 +114,10 @@ function spherePoints(count: number) {
   return data;
 }
 
+function clamp(value: number, min: number, max: number) {
+  return Math.max(min, Math.min(max, value));
+}
+
 export const ParticleOrbMount = Mount.make(
   "ParticleOrb",
   {
@@ -110,7 +133,10 @@ export const ParticleOrbMount = Mount.make(
         let live = initialArgs.playing;
         let clock = { endsAt: initialArgs.endsAt, offset: initialArgs.offset };
 
-        if (typeof document === "undefined" || typeof requestAnimationFrame !== "function") {
+        if (
+          typeof document === "undefined" ||
+          typeof requestAnimationFrame !== "function"
+        ) {
           yield* Stream.runDrain(changes);
           return Component.noop;
         }
@@ -167,9 +193,12 @@ export const ParticleOrbMount = Mount.make(
           high: at("uHigh"),
           urgency: at("uUrgency"),
           px: at("uPx"),
+          hover: at("uHover"),
           scale: at("uScale"),
           rot: at("uRot"),
           center: at("uCenter"),
+          pointer: at("uPointer"),
+          pulse: at("uPulse"),
           color: at("uColor"),
         };
         gl.enable(gl.BLEND);
@@ -187,7 +216,9 @@ export const ParticleOrbMount = Mount.make(
         };
         resize();
         const observer =
-          typeof ResizeObserver === "function" ? new ResizeObserver(resize) : undefined;
+          typeof ResizeObserver === "function"
+            ? new ResizeObserver(resize)
+            : undefined;
         observer?.observe(element);
 
         const motion = matchMedia("(prefers-reduced-motion: reduce)");
@@ -197,6 +228,12 @@ export const ParticleOrbMount = Mount.make(
         const centreX = createSpring(0.6);
         const centreY = createSpring(0.6);
         const radius = createSpring(0.6);
+        const pointerX = createSpring(0.18);
+        const pointerY = createSpring(0.18);
+        const hoverSpring = createSpring(0.24);
+        const tiltX = createSpring(0.35);
+        const tiltY = createSpring(0.35);
+
         const root = frame.parentElement ?? document;
         const page = document.documentElement;
         let bass = 0;
@@ -207,10 +244,60 @@ export const ParticleOrbMount = Mount.make(
         let last = performance.now();
         let request = 0;
 
+        // Track pointer state passively so buttons and links stay unaffected.
+        let pointerActive = false;
+        let rawClientX = 0;
+        let rawClientY = 0;
+        let orbX = element.clientWidth / 2;
+        let orbY = element.clientHeight / 2;
+        let orbSize = Math.min(element.clientWidth, element.clientHeight) * 0.36;
+        let hoverValue = 0;
+        let pulseOriginX = 0;
+        let pulseOriginY = 0;
+        let pulseProgress = 0;
+
+        const onPointerMove = (event: PointerEvent) => {
+          pointerActive = true;
+          rawClientX = event.clientX;
+          rawClientY = event.clientY;
+        };
+        const onPointerLeave = () => {
+          pointerActive = false;
+        };
+        const onPointerDown = (event: PointerEvent) => {
+          if (motion.matches || orbSize < 1) return;
+          const target = event.target;
+          if (
+            target instanceof Element &&
+            target.closest(
+              "button, a, input, select, textarea, [role='dialog']",
+            )
+          ) {
+            return;
+          }
+          const lx = (event.clientX - orbX) / orbSize;
+          const ly = -(event.clientY - orbY) / orbSize;
+          if (Math.hypot(lx, ly) <= 1.35) {
+            pulseOriginX = lx;
+            pulseOriginY = ly;
+            pulseProgress = 0.001;
+          }
+        };
+
+        window.addEventListener("pointermove", onPointerMove, { passive: true });
+        document.addEventListener("pointerleave", onPointerLeave, {
+          passive: true,
+        });
+        window.addEventListener("blur", onPointerLeave, { passive: true });
+        window.addEventListener("pointerdown", onPointerDown, { passive: true });
+
         const draw = (now: number) => {
           request = requestAnimationFrame(draw);
           const playing = live;
-          if (!playing && now - last < 30) return;
+          const interactive =
+            !motion.matches &&
+            (pointerActive || hoverValue > 0.01 || pulseProgress > 0);
+          if (!playing && !interactive && now - last < 30) return;
           const dt = Math.min(0.05, (now - last) / 1000);
           last = now;
 
@@ -243,13 +330,58 @@ export const ParticleOrbMount = Mount.make(
           const box = anchor?.getBoundingClientRect();
           const anchored = !playing && box && box.width > 1;
           const instant = motion.matches;
-          const x = centreX(anchored ? box.left + box.width / 2 : width / 2, dt, instant);
-          const y = centreY(anchored ? box.top + box.height / 2 : height / 2, dt, instant);
-          const size = radius(
-            anchored ? box.width * 0.47 : Math.min(width, height) * 0.36,
-            dt,
-            instant,
-          );
+
+          const baseX = anchored ? box.left + box.width / 2 : width / 2;
+          const baseY = anchored ? box.top + box.height / 2 : height / 2;
+          const targetSize = anchored
+            ? box.width * 0.47
+            : Math.min(width, height) * 0.36;
+
+          const size = radius(targetSize, dt, instant);
+
+          // Cursor coordinates in orb-local space (unit sphere = radius 1).
+          let targetPtrX = 0;
+          let targetPtrY = 0;
+          let targetHover = 0;
+          let targetTiltX = 0;
+          let targetTiltY = 0;
+          let driftX = 0;
+          let driftY = 0;
+
+          if (!motion.matches && pointerActive && size > 1) {
+            const lx = (rawClientX - baseX) / size;
+            const ly = -(rawClientY - baseY) / size;
+            const dist = Math.hypot(lx, ly);
+            if (dist < 1.8) {
+              targetPtrX = lx;
+              targetPtrY = ly;
+              targetHover = clamp(1 - Math.max(0, dist - 0.85) / 0.95, 0, 1);
+            }
+            const proximity = clamp(1 - dist / 3.5, 0, 1);
+            targetTiltX = clamp(lx, -1.6, 1.6) * 0.24 * proximity;
+            targetTiltY = clamp(ly, -1.6, 1.6) * 0.24 * proximity;
+            if (anchored) {
+              driftX = clamp(lx, -1.2, 1.2) * 7 * targetHover;
+              driftY = -clamp(ly, -1.2, 1.2) * 7 * targetHover;
+            }
+          }
+
+          const px = pointerX(targetPtrX, dt, instant);
+          const py = pointerY(targetPtrY, dt, instant);
+          hoverValue = hoverSpring(targetHover, dt, instant);
+          const tx = tiltX(targetTiltX, dt, instant);
+          const ty = tiltY(targetTiltY, dt, instant);
+
+          if (pulseProgress > 0) {
+            pulseProgress += dt * 1.15;
+            if (pulseProgress >= 1) pulseProgress = 0;
+          }
+
+          const x = centreX(baseX + driftX, dt, instant);
+          const y = centreY(baseY + driftY, dt, instant);
+          orbX = x;
+          orbY = y;
+          orbSize = size;
 
           if (dark) gl.blendFunc(gl.ONE, gl.ONE);
           else gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
@@ -264,9 +396,16 @@ export const ParticleOrbMount = Mount.make(
           gl.uniform1f(u.high, high * calm);
           gl.uniform1f(u.urgency, urgency * calm);
           gl.uniform1f(u.px, 1.5 * ratio);
+          gl.uniform1f(u.hover, hoverValue);
           gl.uniform2f(u.center, (x / width) * 2 - 1, 1 - (y / height) * 2);
           gl.uniform2f(u.scale, (size / width) * 2, (size / height) * 2);
-          gl.uniform2f(u.rot, spin, 0.35 + Math.sin(now / 5000) * 0.15 * calm);
+          gl.uniform2f(
+            u.rot,
+            spin + tx,
+            0.35 + Math.sin(now / 5000) * 0.15 * calm - ty,
+          );
+          gl.uniform2f(u.pointer, px, py);
+          gl.uniform3f(u.pulse, pulseOriginX, pulseOriginY, pulseProgress);
           gl.uniform3f(u.color, r * tone, g * tone, b * tone);
           gl.drawArrays(gl.POINTS, 0, count);
           if (glass) {
@@ -278,7 +417,10 @@ export const ParticleOrbMount = Mount.make(
             "--orb-glow",
             `${Math.round(r * 255)} ${Math.round(g * 255)} ${Math.round(b * 255)}`,
           );
-          frame.style.setProperty("--orb-energy", (0.5 + bass * 0.5).toFixed(3));
+          frame.style.setProperty(
+            "--orb-energy",
+            (0.5 + bass * 0.5 + hoverValue * 0.25).toFixed(3),
+          );
           frame.style.setProperty("--orb-x", `${((x / width) * 100).toFixed(2)}%`);
           frame.style.setProperty("--orb-y", `${((y / height) * 100).toFixed(2)}%`);
         };
@@ -288,6 +430,10 @@ export const ParticleOrbMount = Mount.make(
         yield* Effect.addFinalizer(() =>
           Effect.sync(() => {
             cancelAnimationFrame(request);
+            window.removeEventListener("pointermove", onPointerMove);
+            document.removeEventListener("pointerleave", onPointerLeave);
+            window.removeEventListener("blur", onPointerLeave);
+            window.removeEventListener("pointerdown", onPointerDown);
             observer?.disconnect();
             glass?.dispose();
             delete frame.dataset.glass;
