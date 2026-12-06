@@ -4,7 +4,11 @@ import { Html } from "effect/ui/html";
 
 import { JoinResponse, RoomState } from "../../src/shared/protocol";
 import { RoundPanel, Sleeve, Standings } from "../components/game-ui";
-import { JoinRoomCommand, ReadPlayerTokenCommand } from "../host-service";
+import {
+  formatClientError,
+  JoinRoomCommand,
+  ReadPlayerTokenCommand,
+} from "../host-service";
 import { ParticleOrbMount } from "../orb/particle-orb";
 import { RoomEvent, roomSubscription, SendAnswer } from "../room-client";
 import {
@@ -53,7 +57,8 @@ function issueJoin(args: {
   return JoinRoomCommand.make(args).pipe(
     Command.match({
       onSuccess: (session) => PlayerMessage.JoinSucceeded({ session }),
-      onFailure: (error) => PlayerMessage.JoinFailed({ error }),
+      onFailure: (error) =>
+        PlayerMessage.JoinFailed({ error: formatClientError(error) }),
     }),
   );
 }

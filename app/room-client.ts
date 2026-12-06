@@ -1,4 +1,17 @@
-import { Context, Effect, Layer, Option, Queue, Schema, Stream } from "effect";
+import {
+  Clock,
+  Context,
+  Effect,
+  Fiber,
+  Layer,
+  Option,
+  Queue,
+  Ref,
+  Schedule,
+  Schema,
+  Scope,
+  Stream,
+} from "effect";
 import { Command, Subscription, UiSchema } from "effect/ui";
 
 import {
@@ -29,140 +42,182 @@ export interface RoomClientService {
 
 const decodeServerMessage = Schema.decodeUnknownOption(ServerWsMessage);
 
+function sendJson(ws: WebSocket, message: ClientWsMessage): void {
+  if (ws.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify(message));
+  }
+}
+
 export class RoomClient extends Context.Service<RoomClient, RoomClientService>()(
   "nta/RoomClient",
 ) {
-  static readonly layer: Layer.Layer<RoomClient> = Layer.sync(RoomClient, () => {
-    const sockets = new Map<string, WebSocket>();
+  static readonly layer: Layer.Layer<RoomClient> = Layer.effect(
+    RoomClient,
+    Effect.gen(function* () {
+      const socketsRef = yield* Ref.make<ReadonlyMap<string, WebSocket>>(
+        new Map(),
+      );
 
-    const sendJson = (ws: WebSocket, message: ClientWsMessage) => {
-      if (ws.readyState === WebSocket.OPEN) {
-        ws.send(JSON.stringify(message));
-      }
-    };
+      const setSocket = (query: string, ws: WebSocket) =>
+        Ref.update(socketsRef, (map) => {
+          const next = new Map(map);
+          next.set(query, ws);
+          return next;
+        });
 
-    return {
-      connect: (query) =>
-        Stream.callback<RoomEvent>((queue) =>
-          Effect.gen(function* () {
-            let disposed = false;
-            let retry: ReturnType<typeof setTimeout> | undefined;
-            let ping: ReturnType<typeof setInterval> | undefined;
-            let activeWs: WebSocket | undefined;
+      const deleteSocketIfCurrent = (query: string, ws: WebSocket) =>
+        Ref.update(socketsRef, (map) => {
+          if (map.get(query) !== ws) return map;
+          const next = new Map(map);
+          next.delete(query);
+          return next;
+        });
 
-            const clearTimers = () => {
-              if (retry !== undefined) {
-                clearTimeout(retry);
-                retry = undefined;
-              }
-              if (ping !== undefined) {
-                clearInterval(ping);
-                ping = undefined;
-              }
-            };
+      return {
+        connect: (query) =>
+          Stream.callback<RoomEvent>((queue) =>
+            Effect.gen(function* () {
+              if (typeof WebSocket === "undefined") return;
+              const scope = yield* Scope.Scope;
 
-            const openSocket = () => {
-              if (disposed || typeof WebSocket === "undefined") return;
-              const protocol = location.protocol === "https:" ? "wss" : "ws";
-              const ws = new WebSocket(`${protocol}://${location.host}/ws?${query}`);
-              activeWs = ws;
-              sockets.set(query, ws);
+              const runSession = Effect.scoped(
+                Effect.gen(function* () {
+                  const sessionScope = yield* Scope.Scope;
+                  const pingFiberRef = yield* Ref.make<Fiber.Fiber<void> | null>(
+                    null,
+                  );
 
-              ws.onopen = () => {
-                if (disposed) return;
-                Queue.offerUnsafe(queue, RoomEvent.Connected());
-                sendJson(ws, { type: "ping", sentAt: Date.now() });
-                ping = setInterval(() => {
-                  sendJson(ws, { type: "ping", sentAt: Date.now() });
-                }, 2000);
-              };
+                  const protocol = location.protocol === "https:" ? "wss" : "ws";
+                  const ws = new WebSocket(
+                    `${protocol}://${location.host}/ws?${query}`,
+                  );
+                  yield* setSocket(query, ws);
 
-              ws.onmessage = (event) => {
-                if (disposed) return;
-                let parsed: unknown;
-                try {
-                  parsed = JSON.parse(String(event.data));
-                } catch {
+                  yield* Effect.addFinalizer(() =>
+                    Effect.gen(function* () {
+                      const pingFiber = yield* Ref.getAndSet(
+                        pingFiberRef,
+                        null,
+                      );
+                      if (pingFiber) yield* Fiber.interrupt(pingFiber);
+                      yield* deleteSocketIfCurrent(query, ws);
+                      ws.onopen = null;
+                      ws.onmessage = null;
+                      ws.onclose = null;
+                      ws.close();
+                    }),
+                  );
+
+                  const startPingLoop = Effect.gen(function* () {
+                    const sendPing = Clock.currentTimeMillis.pipe(
+                      Effect.tap((now) =>
+                        Effect.sync(() =>
+                          sendJson(ws, { type: "ping", sentAt: now }),
+                        ),
+                      ),
+                    );
+                    const fiber = yield* sendPing.pipe(
+                      Effect.repeat(Schedule.spaced("2 seconds")),
+                      Effect.asVoid,
+                      Effect.forkIn(sessionScope),
+                    );
+                    yield* Ref.set(pingFiberRef, fiber);
+                  });
+
+                  ws.onopen = () => {
+                    Queue.offerUnsafe(queue, RoomEvent.Connected());
+                    Effect.runFork(startPingLoop);
+                  };
+
+                  ws.onmessage = (event) => {
+                    let parsed: unknown;
+                    try {
+                      parsed = JSON.parse(String(event.data));
+                    } catch {
+                      return;
+                    }
+                    const decoded = decodeServerMessage(parsed);
+                    if (Option.isNone(decoded)) return;
+                    const msg = decoded.value;
+                    const now = Date.now();
+                    switch (msg.type) {
+                      case "state":
+                        Queue.offerUnsafe(
+                          queue,
+                          RoomEvent.StateReceived({
+                            state: msg.state,
+                            offset: msg.state.serverNow - now,
+                          }),
+                        );
+                        break;
+                      case "locked":
+                        Queue.offerUnsafe(
+                          queue,
+                          RoomEvent.AnswerLocked({ option: msg.option }),
+                        );
+                        break;
+                      case "error":
+                        Queue.offerUnsafe(
+                          queue,
+                          RoomEvent.RoomError({ error: msg.error }),
+                        );
+                        break;
+                      case "pong":
+                        Queue.offerUnsafe(
+                          queue,
+                          RoomEvent.ClockSynced({
+                            rtt: now - msg.sentAt,
+                            offset: msg.serverNow - (msg.sentAt + now) / 2,
+                          }),
+                        );
+                        break;
+                    }
+                  };
+
+                  const closeCode = yield* Effect.callback<number>((resume) => {
+                    ws.onclose = (event) => {
+                      resume(Effect.succeed(event.code));
+                    };
+                  });
+
+                  Queue.offerUnsafe(queue, RoomEvent.Disconnected());
+                  return closeCode;
+                }),
+              );
+
+              const loop: Effect.Effect<void> = Effect.gen(function* () {
+                const closeCode = yield* runSession;
+                if (closeCode === 4001) {
+                  Queue.offerUnsafe(queue, RoomEvent.Closed());
                   return;
                 }
-                const decoded = decodeServerMessage(parsed);
-                if (Option.isNone(decoded)) return;
-                const msg = decoded.value;
-                switch (msg.type) {
-                  case "state":
-                    Queue.offerUnsafe(
-                      queue,
-                      RoomEvent.StateReceived({
-                        state: msg.state,
-                        offset: msg.state.serverNow - Date.now(),
-                      }),
-                    );
-                    break;
-                  case "locked":
-                    Queue.offerUnsafe(queue, RoomEvent.AnswerLocked({ option: msg.option }));
-                    break;
-                  case "error":
-                    Queue.offerUnsafe(queue, RoomEvent.RoomError({ error: msg.error }));
-                    break;
-                  case "pong": {
-                    const now = Date.now();
-                    Queue.offerUnsafe(
-                      queue,
-                      RoomEvent.ClockSynced({
-                        rtt: now - msg.sentAt,
-                        offset: msg.serverNow - (msg.sentAt + now) / 2,
-                      }),
-                    );
-                    break;
-                  }
-                }
-              };
+                yield* Effect.sleep("1 second");
+                return yield* loop;
+              });
 
-              ws.onclose = (event) => {
-                if (sockets.get(query) === ws) {
-                  sockets.delete(query);
-                }
-                if (disposed) return;
-                clearTimers();
-                Queue.offerUnsafe(queue, RoomEvent.Disconnected());
-                if (event.code === 4001) {
-                  Queue.offerUnsafe(queue, RoomEvent.Closed());
-                } else {
-                  retry = setTimeout(openSocket, 1000);
-                }
-              };
-            };
+              yield* Effect.forkIn(loop, scope);
+            }),
+          ),
 
-            openSocket();
-
-            yield* Effect.addFinalizer(() =>
+        sendAnswer: ({ query, roundId, option }) =>
+          Ref.get(socketsRef).pipe(
+            Effect.tap((map) =>
               Effect.sync(() => {
-                disposed = true;
-                clearTimers();
-                if (activeWs) {
-                  if (sockets.get(query) === activeWs) {
-                    sockets.delete(query);
-                  }
-                  activeWs.close();
+                const ws = map.get(query);
+                if (ws) {
+                  sendJson(ws, {
+                    type: "answer",
+                    ...(roundId !== undefined ? { roundId } : {}),
+                    option,
+                  });
                 }
               }),
-            );
-          }),
-        ),
-
-      sendAnswer: ({ query, roundId, option }) =>
-        Effect.sync(() => {
-          const ws = sockets.get(query);
-          if (ws) {
-            sendJson(ws, {
-              type: "answer",
-              ...(roundId !== undefined ? { roundId } : {}),
-              option,
-            });
-          }
-        }),
-    };
-  });
+            ),
+            Effect.asVoid,
+          ),
+      };
+    }),
+  );
 
   static readonly noop: Layer.Layer<RoomClient> = Layer.succeed(RoomClient, {
     connect: () => Stream.empty,
@@ -180,7 +235,8 @@ export class SendAnswer extends Command.Service<SendAnswer>()("nta/SendAnswer", 
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const client = yield* RoomClient;
-      return ({ query, roundId, option }) => client.sendAnswer({ query, roundId, option });
+      return ({ query, roundId, option }) =>
+        client.sendAnswer({ query, roundId, option });
     }),
   );
 }

@@ -3,15 +3,16 @@ import { Command, Component, Mount, UiSchema } from "effect/ui";
 import { Html, HtmlSubscription } from "effect/ui/html";
 
 import { SOLO_ID } from "../../src/shared/game";
-import { GameMode, HostInfo, RoomState } from "../../src/shared/protocol";
+import { GameMode, HostInfo, RoomState, RoundLimit } from "../../src/shared/protocol";
 import { InputCopy, RoundPanel, Sleeve, Standings } from "../components/game-ui";
 import {
   BootstrapHostCommand,
   ConfigureGameCommand,
   EndRoundCommand,
-  type HostActionFailure,
+  formatClientError,
   type HostActionOutcome,
   HostAudio,
+  type HostCommandError,
   ImportFeedback,
   ImportMusicCommand,
   LoadHostInfoCommand,
@@ -73,7 +74,7 @@ export const HostMessage = UiSchema.TaggedEnum({
   },
   RoomReceived: { event: RoomEvent },
   Answered: { option: Schema.String },
-  ChangedRoundLimit: { roundLimit: Schema.Number },
+  ChangedRoundLimit: { roundLimit: RoundLimit },
   ChangedAddress: { address: Schema.String },
   ChangedFolderPath: { path: Schema.String },
   ChangedRenameDraft: { id: Schema.String, name: Schema.String },
@@ -97,7 +98,12 @@ export const HostMessage = UiSchema.TaggedEnum({
 
 const mapActionOutcome = {
   onSuccess: (outcome: HostActionOutcome) => HostMessage.ActionSucceeded(outcome),
-  onFailure: (failure: HostActionFailure) => HostMessage.ActionFailed(failure),
+  onFailure: (failure: HostCommandError) =>
+    HostMessage.ActionFailed({
+      error: formatClientError(failure),
+      skippedTrackId:
+        failure._tag === "AudioPlaybackError" ? failure.trackId : undefined,
+    }),
 };
 
 // ---------------------------------------------------------------------------
@@ -174,7 +180,7 @@ const HostModel = Schema.Struct({
   error: Schema.String,
   notice: Schema.String,
   importFeedback: Schema.NullOr(ImportFeedback),
-  roundLimit: Schema.Number,
+  roundLimit: RoundLimit,
   address: Schema.String,
   folderPath: Schema.String,
   renameDrafts: Schema.Record(Schema.String, Schema.String),
@@ -218,7 +224,7 @@ export const HostPage = Html.component({
       error: "",
       notice: "",
       importFeedback: null,
-      roundLimit: 5,
+      roundLimit: 5 as RoundLimit,
       address: "",
       folderPath: "",
       renameDrafts: {},
@@ -239,7 +245,8 @@ export const HostPage = Html.component({
             LoadHostInfoCommand.make({ token }).pipe(
               Command.match({
                 onSuccess: (info) => HostMessage.InfoLoaded({ info }),
-                onFailure: (error) => HostMessage.ActionFailed({ error }),
+                onFailure: (error) =>
+                  HostMessage.ActionFailed({ error: formatClientError(error) }),
               }),
             ),
           )
@@ -374,7 +381,8 @@ export const HostPage = Html.component({
         LoadHostInfoCommand.make({ token }).pipe(
           Command.match({
             onSuccess: (info) => HostMessage.ActionSucceeded({ info }),
-            onFailure: (error) => HostMessage.ActionFailed({ error }),
+            onFailure: (error) =>
+              HostMessage.ActionFailed({ error: formatClientError(error) }),
           }),
         ),
       );
@@ -765,10 +773,14 @@ export const HostPage = Html.component({
                                   value: String(count),
                                   label: `${count} rounds`,
                                 })),
-                                onChange: (value) =>
-                                  HostMessage.ChangedRoundLimit({
-                                    roundLimit: Number(value),
-                                  }),
+                                onChange: (value) => {
+                                  const parsed = Number(value);
+                                  const roundLimit: RoundLimit =
+                                    parsed === 10 || parsed === 20 ? parsed : 5;
+                                  return HostMessage.ChangedRoundLimit({
+                                    roundLimit,
+                                  });
+                                },
                               }),
                               SwitchControl(h, {
                                 id: "interface-sounds",

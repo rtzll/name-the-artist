@@ -1,52 +1,15 @@
-import { Effect, Schema } from "effect";
-import { Command, Component, UiSchema } from "effect/ui";
+import { Schema } from "effect";
+import { Command, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
+import { ApplyThemeCommand, ReadThemeCommand } from "../host-service";
 import { Icon } from "../ui/icons";
 import { Button } from "../ui/primitives";
-
-const storageKey = "nta-theme";
-
-// Apply a saved light preference before the first paint. The HTML defaults to
-// dark, including when storage is unavailable.
-export const restoreTheme = `try {
-  if (localStorage.getItem(${JSON.stringify(storageKey)}) === "light") {
-    document.documentElement.classList.remove("dark");
-  }
-} catch {}`;
 
 const Message = UiSchema.TaggedEnum({
   SyncedTheme: { dark: Schema.Boolean },
   Toggled: {},
 });
-
-const ReadTheme = Command.make("ThemeToggle/Read", {}, () =>
-  Effect.sync(() =>
-    Message.SyncedTheme({
-      dark:
-        typeof document === "undefined"
-          ? true
-          : document.documentElement.classList.contains("dark"),
-    }),
-  ),
-);
-
-const ApplyTheme = Command.make(
-  "ThemeToggle/Apply",
-  { args: { dark: Schema.Boolean } },
-  ({ dark }) =>
-    Effect.sync(() => {
-      if (typeof document !== "undefined") {
-        document.documentElement.classList.toggle("dark", dark);
-      }
-      try {
-        localStorage.setItem(storageKey, dark ? "dark" : "light");
-      } catch {
-        // The toggle still works for the current visit.
-      }
-      return Component.noop;
-    }),
-);
 
 export const ThemeToggle = Html.component({
   name: "ThemeToggle",
@@ -55,12 +18,19 @@ export const ThemeToggle = Html.component({
   }),
   message: Message,
 }).make({
-  init: ($) => $.set({ dark: true }).run(ReadTheme.make()),
+  init: ($) =>
+    $.set({ dark: true }).run(
+      ReadThemeCommand.make().pipe(
+        Command.map((dark) => Message.SyncedTheme({ dark })),
+      ),
+    ),
   update: {
     SyncedTheme: ($, { dark }) => $.evolve({ dark }),
     Toggled: ($) => {
       const nextDark = !$.model.dark;
-      return $.evolve({ dark: nextDark }).run(ApplyTheme.make({ dark: nextDark }));
+      return $.evolve({ dark: nextDark }).run(
+        ApplyThemeCommand.make({ dark: nextDark }),
+      );
     },
   },
   view: (h, model) =>

@@ -6,11 +6,13 @@ import { Locator, TestHost } from "effect/ui/testing";
 import { RoundPanel } from "../app/components/game-ui";
 import { ThemeToggle } from "../app/components/theme-toggle";
 import {
+  ApplyThemeCommand,
   BootstrapHostCommand,
   ConfigureGameCommand,
   JoinRoomCommand,
   LoadHostInfoCommand,
   ReadPlayerTokenCommand,
+  ReadThemeCommand,
 } from "../app/host-service";
 import { HostAudioMount, HostMessage, HostPage } from "../app/pages/host-page";
 import { ParticleOrbMount } from "../app/orb/particle-orb";
@@ -234,16 +236,21 @@ describe("Effect UI components", () => {
     }).pipe(Effect.scoped, Effect.runSync);
   });
 
-  test("ThemeToggle flips dark mode aria-pressed and tooltip title", async () => {
-    await Effect.gen(function* () {
-      const play = yield* HtmlPlay.make(ThemeToggle, {});
+  test("ThemeToggle flips dark mode aria-pressed and tooltip title", () => {
+    Effect.gen(function* () {
+      const scene = yield* HtmlScene.make(ThemeToggle, {});
       const toggle = HtmlLocator.role("button", { name: "Dark mode" });
 
-      yield* play.expect(toggle).toHaveAttribute("aria-pressed", "true");
-      yield* play.expect(toggle).toHaveAttribute("title", "Switch to light mode");
-      yield* play.click(toggle);
-      yield* play.expect(toggle).toHaveAttribute("aria-pressed", "false");
-      yield* play.expect(toggle).toHaveAttribute("title", "Switch to dark mode");
-    }).pipe(Effect.scoped, Effect.provide(TestHost.layer()), Effect.runPromise);
+      scene
+        .expectExact(ReadThemeCommand.make())
+        .resolve(ReadThemeCommand, true)
+        .expect(toggle).toHaveAttribute("aria-pressed", "true")
+        .expect(toggle).toHaveAttribute("title", "Switch to light mode")
+        .click(toggle)
+        .expectExact(ApplyThemeCommand.make({ dark: false }))
+        .resolve(ApplyThemeCommand, undefined as never)
+        .expect(toggle).toHaveAttribute("aria-pressed", "false")
+        .expect(toggle).toHaveAttribute("title", "Switch to dark mode");
+    }).pipe(Effect.scoped, Effect.runSync);
   });
 });

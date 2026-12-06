@@ -1,34 +1,69 @@
-import { Context, Effect, Layer, Schema } from "effect";
+import {
+  Context,
+  Duration,
+  Effect,
+  Fiber,
+  Layer,
+  Option,
+  Ref,
+  Schema,
+  Scope,
+} from "effect";
 import { Command } from "effect/ui";
-import { play as playCuelume, setEnabled as setCuelumeEnabled, unlock as unlockCuelume } from "cuelume";
+import {
+  play as playCuelume,
+  setEnabled as setCuelumeEnabled,
+  unlock as unlockCuelume,
+} from "cuelume";
 
 import { ROUND_MS } from "../src/shared/game";
 import {
+  AudioPlaybackError,
+  ClientError,
   GameMode,
+  HostApiError,
   HostInfo,
   ImportResult,
   JoinResponse,
+  JoinRoomError,
   PreparedRound,
+  RoundLimit,
 } from "../src/shared/protocol";
 import { reportHostFailure, requestHost } from "./host-api";
 import { attachOrbAudio } from "./orb/audio";
 
 // Start with sounds on for installs that carried forward the original off setting.
 const interfaceSoundsKey = "nta-interface-sounds";
+const themeStorageKey = "nta-theme";
 
 export const CueName = Schema.Literals(["success", "tap", "error", "warning"]);
 export type CueName = typeof CueName.Type;
 
-function toMessage(err: unknown, fallback = "Something went wrong. Try again."): string {
+export function formatClientError(error: ClientError): string {
+  return error.message;
+}
+
+function toMessage(
+  err: unknown,
+  fallback = "Something went wrong. Try again.",
+): string {
   return err instanceof Error && err.message ? err.message : fallback;
 }
 
-function decodeWith<A>(
+function decodeHostResponse<A>(
+  operation: string,
   schema: Schema.Codec<A, unknown, never, never>,
   value: unknown,
-): Effect.Effect<A, string> {
+): Effect.Effect<A, HostApiError> {
   return Schema.decodeUnknownEffect(schema)(value).pipe(
-    Effect.mapError(() => "Couldn’t read the local game’s response. Try again."),
+    Effect.mapError(
+      () =>
+        new HostApiError({
+          operation,
+          stage: "response",
+          message: "Couldn’t read the local game’s response. Try again.",
+        }),
+    ),
   );
 }
 
@@ -37,58 +72,82 @@ function decodeWith<A>(
 // ---------------------------------------------------------------------------
 
 export interface HostApiService {
-  readonly getHostInfo: (token: string) => Effect.Effect<HostInfo, string>;
+  readonly getHostInfo: (token: string) => Effect.Effect<HostInfo, HostApiError>;
   readonly importMusic: (
     token: string,
     args: { readonly path?: string | undefined; readonly asOneArtist: boolean },
-  ) => Effect.Effect<ImportResult, string>;
+  ) => Effect.Effect<ImportResult, HostApiError>;
   readonly configureGame: (
     token: string,
-    args: { readonly mode: GameMode; readonly roundLimit: number },
-  ) => Effect.Effect<void, string>;
-  readonly resetGame: (token: string) => Effect.Effect<void, string>;
-  readonly removeTrack: (token: string, id: string) => Effect.Effect<void, string>;
+    args: { readonly mode: GameMode; readonly roundLimit: RoundLimit },
+  ) => Effect.Effect<void, HostApiError>;
+  readonly resetGame: (token: string) => Effect.Effect<void, HostApiError>;
+  readonly removeTrack: (
+    token: string,
+    id: string,
+  ) => Effect.Effect<void, HostApiError>;
   readonly renamePlayer: (
     token: string,
     args: { readonly id: string; readonly name: string },
-  ) => Effect.Effect<void, string>;
-  readonly endRound: (token: string) => Effect.Effect<void, string>;
+  ) => Effect.Effect<void, HostApiError>;
+  readonly endRound: (token: string) => Effect.Effect<void, HostApiError>;
   readonly prepareRound: (
     token: string,
     skip: ReadonlyArray<string>,
-  ) => Effect.Effect<PreparedRound, string>;
-  readonly startRound: (token: string, id: string) => Effect.Effect<void, string>;
+  ) => Effect.Effect<PreparedRound, HostApiError>;
+  readonly startRound: (
+    token: string,
+    id: string,
+  ) => Effect.Effect<void, HostApiError>;
   readonly joinRoom: (args: {
     readonly invite: string;
     readonly name: string;
     readonly token?: string | undefined;
-  }) => Effect.Effect<JoinResponse, string>;
+  }) => Effect.Effect<JoinResponse, JoinRoomError>;
 }
 
-function callHost(path: string, token: string, body?: unknown): Effect.Effect<unknown, string> {
+function callHost(
+  path: string,
+  token: string,
+  body?: unknown,
+): Effect.Effect<unknown, HostApiError> {
   return Effect.tryPromise({
     try: () => requestHost<unknown>(path, token, body),
-    catch: (err) => toMessage(err),
+    catch: (err) =>
+      new HostApiError({
+        operation: path,
+        stage: "request",
+        message: toMessage(err),
+      }),
   });
 }
 
-export class HostApi extends Context.Service<HostApi, HostApiService>()("nta/HostApi") {
+export class HostApi extends Context.Service<HostApi, HostApiService>()(
+  "nta/HostApi",
+) {
   static readonly layer: Layer.Layer<HostApi> = Layer.succeed(HostApi, {
     getHostInfo: (token) =>
-      callHost("host", token).pipe(Effect.flatMap((data) => decodeWith(HostInfo, data))),
+      callHost("host", token).pipe(
+        Effect.flatMap((data) => decodeHostResponse("host", HostInfo, data)),
+      ),
 
-    importMusic: (token, { path, asOneArtist }) =>
-      callHost(path ? "import" : "folder", token, {
+    importMusic: (token, { path, asOneArtist }) => {
+      const op = path ? "import" : "folder";
+      return callHost(op, token, {
         asOneArtist,
         paths: path ? [path] : undefined,
-      }).pipe(Effect.flatMap((data) => decodeWith(ImportResult, data))),
+      }).pipe(
+        Effect.flatMap((data) => decodeHostResponse(op, ImportResult, data)),
+      );
+    },
 
     configureGame: (token, { mode, roundLimit }) =>
       callHost("game", token, { mode, roundLimit }).pipe(Effect.asVoid),
 
     resetGame: (token) => callHost("reset", token, {}).pipe(Effect.asVoid),
 
-    removeTrack: (token, id) => callHost("remove-track", token, { id }).pipe(Effect.asVoid),
+    removeTrack: (token, id) =>
+      callHost("remove-track", token, { id }).pipe(Effect.asVoid),
 
     renamePlayer: (token, { id, name }) =>
       callHost("rename", token, { id, name }).pipe(Effect.asVoid),
@@ -97,10 +156,13 @@ export class HostApi extends Context.Service<HostApi, HostApiService>()("nta/Hos
 
     prepareRound: (token, skip) =>
       callHost("prepare", token, { skip: [...skip] }).pipe(
-        Effect.flatMap((data) => decodeWith(PreparedRound, data)),
+        Effect.flatMap((data) =>
+          decodeHostResponse("prepare", PreparedRound, data),
+        ),
       ),
 
-    startRound: (token, id) => callHost("start", token, { id }).pipe(Effect.asVoid),
+    startRound: (token, id) =>
+      callHost("start", token, { id }).pipe(Effect.asVoid),
 
     joinRoom: ({ invite, name, token }) =>
       Effect.tryPromise({
@@ -120,41 +182,68 @@ export class HostApi extends Context.Service<HostApi, HostApiService>()("nta/Hos
           }
           return data;
         },
-        catch: (err) => toMessage(err, "Could not join. Check your Wi-Fi connection."),
-      }).pipe(Effect.flatMap((data) => decodeWith(JoinResponse, data))),
+        catch: (err) =>
+          new JoinRoomError({
+            message: toMessage(
+              err,
+              "Could not join. Check your Wi-Fi connection.",
+            ),
+          }),
+      }).pipe(
+        Effect.flatMap((data) =>
+          Schema.decodeUnknownEffect(JoinResponse)(data).pipe(
+            Effect.mapError(
+              () =>
+                new JoinRoomError({
+                  message: "Could not join. Check your Wi-Fi connection.",
+                }),
+            ),
+          ),
+        ),
+      ),
   });
 }
 
 // ---------------------------------------------------------------------------
-// HostAudio service (HTMLAudioElement playback + cuelume interface sounds)
+// HostAudio service (Effect-native media waits & fiber-driven cutoff timer)
 // ---------------------------------------------------------------------------
 
-function waitForMedia(audio: HTMLAudioElement, event: string): Promise<void> {
-  return new Promise<void>((resolve, reject) => {
-    function cleanup() {
-      clearTimeout(timer);
-      audio.removeEventListener(event, ready);
-      audio.removeEventListener("error", failed);
-    }
-    function ready() {
+function waitForMediaEvent(
+  audio: HTMLAudioElement,
+  event: "loadeddata" | "seeked",
+): Effect.Effect<void, Error> {
+  return Effect.callback<void, Error>((resume) => {
+    const onReady = () => {
       cleanup();
-      resolve();
-    }
-    function failed() {
+      resume(Effect.void);
+    };
+    const onError = () => {
       cleanup();
-      reject(new Error("This audio file could not be played."));
-    }
-    const timer = setTimeout(() => {
-      cleanup();
-      reject(new Error("The audio file took too long to load."));
-    }, 8000);
-    audio.addEventListener(event, ready, { once: true });
-    audio.addEventListener("error", failed, { once: true });
-  });
+      resume(Effect.fail(new Error("This audio file could not be played.")));
+    };
+    const cleanup = () => {
+      audio.removeEventListener(event, onReady);
+      audio.removeEventListener("error", onError);
+    };
+    audio.addEventListener(event, onReady, { once: true });
+    audio.addEventListener("error", onError, { once: true });
+    return Effect.sync(cleanup);
+  }).pipe(
+    Effect.timeoutOption("8 seconds"),
+    Effect.flatMap(
+      Option.match({
+        onNone: () =>
+          Effect.fail(new Error("The audio file took too long to load.")),
+        onSome: () => Effect.void,
+      }),
+    ),
+  );
 }
 
 export interface HostAudioService {
-  readonly registerElement: (element: HTMLAudioElement | null) => Effect.Effect<void>;
+  readonly registerElement: (
+    element: HTMLAudioElement | null,
+  ) => Effect.Effect<void>;
   readonly setSoundEnabled: (enabled: boolean) => Effect.Effect<void>;
   readonly unlockAudio: () => Effect.Effect<void>;
   readonly attachOrb: () => Effect.Effect<void>;
@@ -163,73 +252,80 @@ export interface HostAudioService {
     readonly token: string;
     readonly trackId: string;
     readonly trackTitle?: string | undefined;
-  }) => Effect.Effect<void, string>;
+  }) => Effect.Effect<void, AudioPlaybackError>;
   readonly scheduleStop: (ms?: number) => Effect.Effect<void>;
   readonly stop: () => Effect.Effect<void>;
 }
 
-export class HostAudio extends Context.Service<HostAudio, HostAudioService>()("nta/HostAudio") {
-  static readonly layer: Layer.Layer<HostAudio> = Layer.sync(HostAudio, () => {
-    let element: HTMLAudioElement | null = null;
-    let stopTimer: ReturnType<typeof setTimeout> | null = null;
+export class HostAudio extends Context.Service<HostAudio, HostAudioService>()(
+  "nta/HostAudio",
+) {
+  static readonly layer: Layer.Layer<HostAudio> = Layer.effect(
+    HostAudio,
+    Effect.gen(function* () {
+      const scope = yield* Scope.Scope;
+      const elementRef = yield* Ref.make<HTMLAudioElement | null>(null);
+      const stopFiberRef = yield* Ref.make<Fiber.Fiber<void> | null>(null);
 
-    const clearStop = () => {
-      if (stopTimer !== null) {
-        clearTimeout(stopTimer);
-        stopTimer = null;
-      }
-    };
+      const cancelStop = Ref.getAndSet(stopFiberRef, null).pipe(
+        Effect.flatMap((fiber) =>
+          fiber ? Fiber.interrupt(fiber) : Effect.void,
+        ),
+      );
 
-    return {
-      registerElement: (el) =>
-        Effect.sync(() => {
-          if (el === null) {
-            clearStop();
-            element?.pause();
-          }
-          element = el;
-        }),
+      const pauseCurrent = Ref.get(elementRef).pipe(
+        Effect.tap((el) => Effect.sync(() => el?.pause())),
+        Effect.asVoid,
+      );
 
-      setSoundEnabled: (enabled) =>
-        Effect.sync(() => {
-          setCuelumeEnabled(enabled);
-        }),
+      yield* Effect.addFinalizer(() =>
+        cancelStop.pipe(Effect.andThen(pauseCurrent)),
+      );
 
-      unlockAudio: () =>
-        Effect.sync(() => {
-          void unlockCuelume();
-        }),
+      return {
+        registerElement: (el) =>
+          Effect.gen(function* () {
+            if (el === null) {
+              yield* cancelStop;
+              yield* pauseCurrent;
+            }
+            yield* Ref.set(elementRef, el);
+          }),
 
-      attachOrb: () =>
-        Effect.sync(() => {
-          if (element) attachOrbAudio(element);
-        }),
+        setSoundEnabled: (enabled) =>
+          Effect.sync(() => {
+            setCuelumeEnabled(enabled);
+          }),
 
-      playCue: (cue) =>
-        Effect.sync(() => {
-          playCuelume(cue, { volume: 0.25 });
-        }),
+        unlockAudio: () =>
+          Effect.sync(() => {
+            void unlockCuelume();
+          }),
 
-      loadAndPlayTrack: ({ token, trackId, trackTitle }) =>
-        Effect.tryPromise({
-          try: async () => {
+        attachOrb: () =>
+          Ref.get(elementRef).pipe(
+            Effect.tap((el) =>
+              Effect.sync(() => {
+                if (el) attachOrbAudio(el);
+              }),
+            ),
+            Effect.asVoid,
+          ),
+
+        playCue: (cue) =>
+          Effect.sync(() => {
+            playCuelume(cue, { volume: 0.25 });
+          }),
+
+        loadAndPlayTrack: ({ token, trackId, trackTitle }) =>
+          Effect.gen(function* () {
+            const element = yield* Ref.get(elementRef);
             if (!element) return;
-            let stage = "load";
-            try {
-              const loaded = waitForMedia(element, "loadeddata");
-              element.src = `/api/audio/${trackId}?host=${token}`;
-              element.load();
-              await loaded;
-              const latestStart = Math.max(0, element.duration - ROUND_MS / 1000 - 0.5);
-              if (Number.isFinite(latestStart) && latestStart > 0.1) {
-                stage = "seek";
-                const seek = waitForMedia(element, "seeked");
-                element.currentTime = 0.1 + Math.random() * (latestStart - 0.1);
-                await seek;
-              }
-              stage = "play";
-              await element.play();
-            } catch (err) {
+
+            const failPlayback = (
+              stage: "load" | "seek" | "play",
+              err: unknown,
+            ) => {
               element.pause();
               reportHostFailure("audio", stage, {
                 trackId,
@@ -238,30 +334,53 @@ export class HostAudio extends Context.Service<HostAudio, HostAudioService>()("n
                 readyState: element.readyState,
                 networkState: element.networkState,
               });
-              throw new Error(
-                `Could not play ${trackTitle ? `“${trackTitle}”` : "this track"}. Start the round again to try another track.`,
-                { cause: err },
-              );
+              return new AudioPlaybackError({
+                trackId,
+                stage,
+                message: `Could not play ${trackTitle ? `“${trackTitle}”` : "this track"}. Start the round again to try another track.`,
+              });
+            };
+
+            yield* Effect.suspend(() => {
+              const waiting = waitForMediaEvent(element, "loadeddata");
+              element.src = `/api/audio/${trackId}?host=${token}`;
+              element.load();
+              return waiting;
+            }).pipe(Effect.mapError((err) => failPlayback("load", err)));
+
+            const latestStart = Math.max(
+              0,
+              element.duration - ROUND_MS / 1000 - 0.5,
+            );
+            if (Number.isFinite(latestStart) && latestStart > 0.1) {
+              yield* Effect.suspend(() => {
+                const waiting = waitForMediaEvent(element, "seeked");
+                element.currentTime =
+                  0.1 + Math.random() * (latestStart - 0.1);
+                return waiting;
+              }).pipe(Effect.mapError((err) => failPlayback("seek", err)));
             }
-          },
-          catch: (err) => toMessage(err),
-        }),
 
-      scheduleStop: (ms = ROUND_MS) =>
-        Effect.sync(() => {
-          clearStop();
-          stopTimer = setTimeout(() => {
-            element?.pause();
-          }, ms);
-        }),
+            yield* Effect.tryPromise({
+              try: () => element.play(),
+              catch: (err) => failPlayback("play", err),
+            });
+          }),
 
-      stop: () =>
-        Effect.sync(() => {
-          clearStop();
-          element?.pause();
-        }),
-    };
-  });
+        scheduleStop: (ms = ROUND_MS) =>
+          Effect.gen(function* () {
+            yield* cancelStop;
+            const fiber = yield* Effect.sleep(Duration.millis(ms)).pipe(
+              Effect.andThen(pauseCurrent),
+              Effect.forkIn(scope),
+            );
+            yield* Ref.set(stopFiberRef, fiber);
+          }),
+
+        stop: () => cancelStop.pipe(Effect.andThen(pauseCurrent)),
+      };
+    }),
+  );
 
   static readonly noop: Layer.Layer<HostAudio> = Layer.succeed(HostAudio, {
     registerElement: () => Effect.void,
@@ -276,7 +395,7 @@ export class HostAudio extends Context.Service<HostAudio, HostAudioService>()("n
 }
 
 // ---------------------------------------------------------------------------
-// HostStorage service (session/localStorage + hash bootstrap + clipboard)
+// HostStorage service (session/localStorage + theme + hash bootstrap + clipboard)
 // ---------------------------------------------------------------------------
 
 export const HostBootstrap = Schema.Struct({
@@ -289,8 +408,13 @@ export type HostBootstrap = typeof HostBootstrap.Type;
 export interface HostStorageService {
   readonly bootstrapHost: () => Effect.Effect<HostBootstrap>;
   readonly saveSound: (enabled: boolean) => Effect.Effect<void>;
+  readonly readDarkTheme: () => Effect.Effect<boolean>;
+  readonly applyDarkTheme: (dark: boolean) => Effect.Effect<void>;
   readonly getPlayerToken: (invite: string) => Effect.Effect<string | null>;
-  readonly savePlayerToken: (invite: string, token: string) => Effect.Effect<void>;
+  readonly savePlayerToken: (
+    invite: string,
+    token: string,
+  ) => Effect.Effect<void>;
   readonly copyText: (text: string) => Effect.Effect<boolean>;
 }
 
@@ -315,9 +439,10 @@ function copyViaExecCommand(text: string): boolean {
   return ok;
 }
 
-export class HostStorage extends Context.Service<HostStorage, HostStorageService>()(
-  "nta/HostStorage",
-) {
+export class HostStorage extends Context.Service<
+  HostStorage,
+  HostStorageService
+>()("nta/HostStorage") {
   static readonly layer: Layer.Layer<HostStorage> = Layer.succeed(HostStorage, {
     bootstrapHost: () =>
       Effect.sync(() => {
@@ -325,7 +450,8 @@ export class HostStorage extends Context.Service<HostStorage, HostStorageService
           return { token: "", muted: false, sound: true };
         }
         const params = new URLSearchParams(location.hash.slice(1));
-        const token = params.get("host") || sessionStorage.getItem("nta-host") || "";
+        const token =
+          params.get("host") || sessionStorage.getItem("nta-host") || "";
         if (params.get("mute") === "1") {
           sessionStorage.setItem("nta-mute", "1");
         }
@@ -349,6 +475,25 @@ export class HostStorage extends Context.Service<HostStorage, HostStorageService
           localStorage.setItem(interfaceSoundsKey, enabled ? "on" : "off");
         } catch {
           // Ignore storage unavailability.
+        }
+      }),
+
+    readDarkTheme: () =>
+      Effect.sync(() =>
+        typeof document === "undefined"
+          ? true
+          : document.documentElement.classList.contains("dark"),
+      ),
+
+    applyDarkTheme: (dark) =>
+      Effect.sync(() => {
+        if (typeof document !== "undefined") {
+          document.documentElement.classList.toggle("dark", dark);
+        }
+        try {
+          localStorage.setItem(themeStorageKey, dark ? "dark" : "light");
+        } catch {
+          // The toggle still works for the current visit.
         }
       }),
 
@@ -385,10 +530,41 @@ export class HostStorage extends Context.Service<HostStorage, HostStorageService
 // Command.Service definitions (testable & composable Effect UI commands)
 // ---------------------------------------------------------------------------
 
-export class CopyTextCommand extends Command.Service<CopyTextCommand>()("nta/CopyText", {
-  args: { value: Schema.String },
-  success: Schema.Boolean,
-}) {
+export class ReadThemeCommand extends Command.Service<ReadThemeCommand>()(
+  "nta/ReadTheme",
+  {
+    success: Schema.Boolean,
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const storage = yield* HostStorage;
+      return () => storage.readDarkTheme();
+    }),
+  );
+}
+
+export class ApplyThemeCommand extends Command.Service<ApplyThemeCommand>()(
+  "nta/ApplyTheme",
+  {
+    args: { dark: Schema.Boolean },
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const storage = yield* HostStorage;
+      return ({ dark }) => storage.applyDarkTheme(dark);
+    }),
+  );
+}
+
+export class CopyTextCommand extends Command.Service<CopyTextCommand>()(
+  "nta/CopyText",
+  {
+    args: { value: Schema.String },
+    success: Schema.Boolean,
+  },
+) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const storage = yield* HostStorage;
@@ -412,15 +588,18 @@ export class ReadPlayerTokenCommand extends Command.Service<ReadPlayerTokenComma
   );
 }
 
-export class JoinRoomCommand extends Command.Service<JoinRoomCommand>()("nta/JoinRoom", {
-  args: {
-    invite: Schema.String,
-    name: Schema.String,
-    token: Schema.optional(Schema.String),
+export class JoinRoomCommand extends Command.Service<JoinRoomCommand>()(
+  "nta/JoinRoom",
+  {
+    args: {
+      invite: Schema.String,
+      name: Schema.String,
+      token: Schema.optional(Schema.String),
+    },
+    success: JoinResponse,
+    error: JoinRoomError,
   },
-  success: JoinResponse,
-  error: Schema.String,
-}) {
+) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* HostApi;
@@ -460,7 +639,7 @@ export class LoadHostInfoCommand extends Command.Service<LoadHostInfoCommand>()(
   {
     args: { token: Schema.String },
     success: HostInfo,
-    error: Schema.String,
+    error: HostApiError,
   },
 ) {
   static readonly layer = this.toLayer(
@@ -471,7 +650,10 @@ export class LoadHostInfoCommand extends Command.Service<LoadHostInfoCommand>()(
   );
 }
 
-export class StopAudioCommand extends Command.Service<StopAudioCommand>()("nta/StopAudio", {}) {
+export class StopAudioCommand extends Command.Service<StopAudioCommand>()(
+  "nta/StopAudio",
+  {},
+) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const audio = yield* HostAudio;
@@ -480,9 +662,12 @@ export class StopAudioCommand extends Command.Service<StopAudioCommand>()("nta/S
   );
 }
 
-export class PlayCueCommand extends Command.Service<PlayCueCommand>()("nta/PlayCue", {
-  args: { cue: CueName },
-}) {
+export class PlayCueCommand extends Command.Service<PlayCueCommand>()(
+  "nta/PlayCue",
+  {
+    args: { cue: CueName },
+  },
+) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const audio = yield* HostAudio;
@@ -491,9 +676,12 @@ export class PlayCueCommand extends Command.Service<PlayCueCommand>()("nta/PlayC
   );
 }
 
-export class ToggleSoundCommand extends Command.Service<ToggleSoundCommand>()("nta/ToggleSound", {
-  args: { enabled: Schema.Boolean, muted: Schema.Boolean },
-}) {
+export class ToggleSoundCommand extends Command.Service<ToggleSoundCommand>()(
+  "nta/ToggleSound",
+  {
+    args: { enabled: Schema.Boolean, muted: Schema.Boolean },
+  },
+) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const storage = yield* HostStorage;
@@ -523,11 +711,8 @@ export const HostActionOutcome = Schema.Struct({
 });
 export type HostActionOutcome = typeof HostActionOutcome.Type;
 
-export const HostActionFailure = Schema.Struct({
-  error: Schema.String,
-  skippedTrackId: Schema.optional(Schema.String),
-});
-export type HostActionFailure = typeof HostActionFailure.Type;
+export const HostCommandError = Schema.Union([HostApiError, AudioPlaybackError]);
+export type HostCommandError = typeof HostCommandError.Type;
 
 function playPreparedRound(
   api: HostApiService,
@@ -537,43 +722,37 @@ function playPreparedRound(
     readonly skip: ReadonlyArray<string>;
     readonly trackTitles: Readonly<Record<string, string>>;
   },
-): Effect.Effect<void, HostActionFailure> {
+): Effect.Effect<void, HostCommandError> {
   return Effect.gen(function* () {
-    const round = yield* api
-      .prepareRound(args.token, args.skip)
-      .pipe(Effect.mapError((error): HostActionFailure => ({ error })));
+    const round = yield* api.prepareRound(args.token, args.skip);
 
-    yield* audio
-      .loadAndPlayTrack({
-        token: args.token,
-        trackId: round.trackId,
-        trackTitle: args.trackTitles[round.trackId],
-      })
-      .pipe(
-        Effect.mapError(
-          (error): HostActionFailure => ({ error, skippedTrackId: round.trackId }),
-        ),
-      );
+    yield* audio.loadAndPlayTrack({
+      token: args.token,
+      trackId: round.trackId,
+      trackTitle: args.trackTitles[round.trackId],
+    });
 
-    yield* api.startRound(args.token, round.id).pipe(
-      Effect.tapError(() => audio.stop()),
-      Effect.mapError((error): HostActionFailure => ({ error })),
-    );
+    yield* api
+      .startRound(args.token, round.id)
+      .pipe(Effect.tapError(() => audio.stop()));
 
     yield* audio.scheduleStop(ROUND_MS);
   });
 }
 
-export class ImportMusicCommand extends Command.Service<ImportMusicCommand>()("nta/ImportMusic", {
-  args: {
-    token: Schema.String,
-    path: Schema.optional(Schema.String),
-    asOneArtist: Schema.Boolean,
-    sound: Schema.Boolean,
+export class ImportMusicCommand extends Command.Service<ImportMusicCommand>()(
+  "nta/ImportMusic",
+  {
+    args: {
+      token: Schema.String,
+      path: Schema.optional(Schema.String),
+      asOneArtist: Schema.Boolean,
+      sound: Schema.Boolean,
+    },
+    success: HostActionOutcome,
+    error: HostApiError,
   },
-  success: HostActionOutcome,
-  error: HostActionFailure,
-}) {
+) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* HostApi;
@@ -604,7 +783,7 @@ export class ImportMusicCommand extends Command.Service<ImportMusicCommand>()("n
           }
           if (sound) yield* audio.playCue("success");
           return { info };
-        }).pipe(Effect.mapError((error): HostActionFailure => ({ error })));
+        });
     }),
   );
 }
@@ -615,12 +794,12 @@ export class ConfigureGameCommand extends Command.Service<ConfigureGameCommand>(
     args: {
       token: Schema.String,
       mode: GameMode,
-      roundLimit: Schema.Number,
+      roundLimit: RoundLimit,
       sound: Schema.Boolean,
       trackTitles: Schema.Record(Schema.String, Schema.String),
     },
     success: HostActionOutcome,
-    error: HostActionFailure,
+    error: HostCommandError,
   },
 ) {
   static readonly layer = this.toLayer(
@@ -633,33 +812,36 @@ export class ConfigureGameCommand extends Command.Service<ConfigureGameCommand>(
           if (sound && mode === "solo") yield* audio.unlockAudio();
           if (mode === "solo") yield* audio.attachOrb();
 
-          yield* api
-            .configureGame(token, { mode, roundLimit })
-            .pipe(Effect.mapError((error): HostActionFailure => ({ error })));
+          yield* api.configureGame(token, { mode, roundLimit });
 
           if (mode === "solo") {
-            yield* playPreparedRound(api, audio, { token, skip: [], trackTitles });
+            yield* playPreparedRound(api, audio, {
+              token,
+              skip: [],
+              trackTitles,
+            });
             return { clearSkipped: true };
           }
-          const info = yield* api
-            .getHostInfo(token)
-            .pipe(Effect.mapError((error): HostActionFailure => ({ error })));
+          const info = yield* api.getHostInfo(token);
           return { info, clearSkipped: true };
         });
     }),
   );
 }
 
-export class StartRoundCommand extends Command.Service<StartRoundCommand>()("nta/StartRound", {
-  args: {
-    token: Schema.String,
-    sound: Schema.Boolean,
-    skip: Schema.Array(Schema.String),
-    trackTitles: Schema.Record(Schema.String, Schema.String),
+export class StartRoundCommand extends Command.Service<StartRoundCommand>()(
+  "nta/StartRound",
+  {
+    args: {
+      token: Schema.String,
+      sound: Schema.Boolean,
+      skip: Schema.Array(Schema.String),
+      trackTitles: Schema.Record(Schema.String, Schema.String),
+    },
+    success: HostActionOutcome,
+    error: HostCommandError,
   },
-  success: HostActionOutcome,
-  error: HostActionFailure,
-}) {
+) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* HostApi;
@@ -676,11 +858,14 @@ export class StartRoundCommand extends Command.Service<StartRoundCommand>()("nta
   );
 }
 
-export class ResetGameCommand extends Command.Service<ResetGameCommand>()("nta/ResetGame", {
-  args: { token: Schema.String },
-  success: HostActionOutcome,
-  error: HostActionFailure,
-}) {
+export class ResetGameCommand extends Command.Service<ResetGameCommand>()(
+  "nta/ResetGame",
+  {
+    args: { token: Schema.String },
+    success: HostActionOutcome,
+    error: HostApiError,
+  },
+) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* HostApi;
@@ -691,33 +876,35 @@ export class ResetGameCommand extends Command.Service<ResetGameCommand>()("nta/R
           yield* audio.stop();
           const info = yield* api.getHostInfo(token);
           return { info, clearSkipped: true, closeResetModal: true };
-        }).pipe(Effect.mapError((error): HostActionFailure => ({ error })));
+        });
     }),
   );
 }
 
-export class EndRoundCommand extends Command.Service<EndRoundCommand>()("nta/EndRound", {
-  args: { token: Schema.String },
-  success: HostActionOutcome,
-  error: HostActionFailure,
-}) {
+export class EndRoundCommand extends Command.Service<EndRoundCommand>()(
+  "nta/EndRound",
+  {
+    args: { token: Schema.String },
+    success: HostActionOutcome,
+    error: HostApiError,
+  },
+) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* HostApi;
-      return ({ token }) =>
-        api.endRound(token).pipe(
-          Effect.as({}),
-          Effect.mapError((error): HostActionFailure => ({ error })),
-        );
+      return ({ token }) => api.endRound(token).pipe(Effect.as({}));
     }),
   );
 }
 
-export class RemoveTrackCommand extends Command.Service<RemoveTrackCommand>()("nta/RemoveTrack", {
-  args: { token: Schema.String, id: Schema.String },
-  success: HostActionOutcome,
-  error: HostActionFailure,
-}) {
+export class RemoveTrackCommand extends Command.Service<RemoveTrackCommand>()(
+  "nta/RemoveTrack",
+  {
+    args: { token: Schema.String, id: Schema.String },
+    success: HostActionOutcome,
+    error: HostApiError,
+  },
+) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* HostApi;
@@ -727,9 +914,10 @@ export class RemoveTrackCommand extends Command.Service<RemoveTrackCommand>()("n
           const info = yield* api.getHostInfo(token);
           return {
             info,
-            notice: "Removed from the library. The original file stays on your Mac.",
+            notice:
+              "Removed from the library. The original file stays on your Mac.",
           };
-        }).pipe(Effect.mapError((error): HostActionFailure => ({ error })));
+        });
     }),
   );
 }
@@ -739,22 +927,21 @@ export class RenamePlayerCommand extends Command.Service<RenamePlayerCommand>()(
   {
     args: { token: Schema.String, id: Schema.String, name: Schema.String },
     success: HostActionOutcome,
-    error: HostActionFailure,
+    error: HostApiError,
   },
 ) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* HostApi;
       return ({ token, id, name }) =>
-        api.renamePlayer(token, { id, name }).pipe(
-          Effect.as({}),
-          Effect.mapError((error): HostActionFailure => ({ error })),
-        );
+        api.renamePlayer(token, { id, name }).pipe(Effect.as({}));
     }),
   );
 }
 
 export const HostCommandsLayer = Layer.mergeAll(
+  ReadThemeCommand.layer,
+  ApplyThemeCommand.layer,
   CopyTextCommand.layer,
   ReadPlayerTokenCommand.layer,
   JoinRoomCommand.layer,
