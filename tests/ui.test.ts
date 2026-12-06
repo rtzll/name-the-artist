@@ -1,9 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { Effect } from "effect";
+import { TestClock } from "effect/testing";
 import { HtmlLocator, HtmlPlay, HtmlScene } from "effect/ui/html/testing";
 import { Locator, TestHost } from "effect/ui/testing";
 
-import { RoundPanel } from "../app/components/game-ui";
+import { RoundClock, RoundPanel } from "../app/components/game-ui";
 import { ThemeToggle } from "../app/components/theme-toggle";
 import {
   ApplyThemeCommand,
@@ -13,13 +14,20 @@ import {
   LoadHostInfoCommand,
   ReadPlayerTokenCommand,
   ReadThemeCommand,
+  StartRoundCommand,
 } from "../app/host-service";
-import { HostAudioMount, HostMessage, HostPage } from "../app/pages/host-page";
 import { ParticleOrbMount } from "../app/orb/particle-orb";
+import { HostAudioMount, HostMessage, HostPage } from "../app/pages/host-page";
 import { PlayerMessage, PlayerPage } from "../app/pages/player-page";
 import { RoomEvent, SendAnswer } from "../app/room-client";
-import { SOLO_ID } from "../src/shared/game";
-import type { HostInfo, RoomState } from "../src/shared/protocol";
+import { ROUND_MS, SOLO_ID } from "../src/shared/game";
+import {
+  AudioPlaybackError,
+  HostApiError,
+  type HostInfo,
+  JoinRoomError,
+  type RoomState,
+} from "../src/shared/protocol";
 
 function makeRoom(overrides: Partial<RoomState> = {}): RoomState {
   return {
@@ -42,7 +50,56 @@ function makeRoom(overrides: Partial<RoomState> = {}): RoomState {
   };
 }
 
+const sampleInfo: HostInfo = {
+  tracks: [
+    {
+      id: "t1",
+      artist: "Daft Punk",
+      title: "Aerodynamic",
+      path: "/music/Daft Punk/Aerodynamic.mp3",
+      format: "mp3",
+    },
+    {
+      id: "t2",
+      artist: "Portishead",
+      title: "Roads",
+      path: "/music/Portishead/Roads.flac",
+      format: "flac",
+    },
+  ],
+  state: makeRoom({
+    phase: "lobby",
+    mode: null,
+    round: null,
+    players: [],
+    connected: [],
+  }),
+  joinUrls: ["http://192.168.1.5:4317/join?room=ABC"],
+  localJoinUrl: "http://127.0.0.1:4317/join?room=ABC",
+  nativeDialog: true,
+};
+
 describe("Effect UI components", () => {
+  test("RoundClock counts down deterministically via Effect TestClock", async () => {
+    await Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(RoundClock, {
+        endsAt: ROUND_MS,
+        offset: 0,
+      });
+
+      yield* play.expect(Locator.text("20s")).toExist();
+      yield* TestClock.adjust("5 seconds");
+      yield* play.expect(Locator.text("15s")).toExist();
+      yield* TestClock.adjust("15 seconds");
+      yield* play.expect(Locator.text("0s")).toExist();
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(TestHost.layer()),
+      Effect.provide(TestClock.layer()),
+      Effect.runPromise,
+    );
+  });
+
   test("RoundPanel emits Answered on click and 1-4 keyboard shortcuts, and displays reveal verdicts", () => {
     Effect.gen(function* () {
       const scene = yield* HtmlScene.make(RoundPanel, {
@@ -94,7 +151,18 @@ describe("Effect UI components", () => {
     }).pipe(Effect.scoped, Effect.runSync);
   });
 
-  test("PlayerPage handles invite join, live room updates, answering, and room closure", () => {
+  test("PlayerPage handles NoInvite, join failure recovery, live updates, answering, and closure", () => {
+    Effect.gen(function* () {
+      const noInvite = yield* HtmlScene.make(PlayerPage, { invite: "" });
+      noInvite
+        .expectMount(ParticleOrbMount({ playing: false, endsAt: 0, offset: 0 }))
+        .expectNone()
+        .expect(Locator.text("Join the room.")).toExist()
+        .expect(
+          Locator.text("Scan the QR code on the host’s screen to join."),
+        ).toExist();
+    }).pipe(Effect.scoped, Effect.runSync);
+
     Effect.gen(function* () {
       const scene = yield* HtmlScene.make(PlayerPage, { invite: "INVITE1" });
 
@@ -104,6 +172,13 @@ describe("Effect UI components", () => {
         .resolve(ReadPlayerTokenCommand, null)
         .expect(Locator.text("Join the room.")).toExist()
         .type(HtmlLocator.label("Your name"), "Ada")
+        .click(HtmlLocator.role("button", { name: "Join game" }))
+        .expectExact(JoinRoomCommand)
+        .fail(
+          JoinRoomCommand,
+          new JoinRoomError({ message: "Room is full" }),
+        )
+        .expect(HtmlLocator.role("alert")).toHaveText("Room is full")
         .click(HtmlLocator.role("button", { name: "Join game" }))
         .expectExact(JoinRoomCommand)
         .check((current) => {
@@ -154,36 +229,46 @@ describe("Effect UI components", () => {
     }).pipe(Effect.scoped, Effect.runSync);
   });
 
-  test("HostPage bootstraps library, opens/closes tracks modal with Escape, and starts solo game", () => {
-    const info: HostInfo = {
-      tracks: [
-        {
-          id: "t1",
-          artist: "Daft Punk",
-          title: "Aerodynamic",
-          path: "/music/Daft Punk/Aerodynamic.mp3",
-          format: "mp3",
-        },
-        {
-          id: "t2",
-          artist: "Portishead",
-          title: "Roads",
-          path: "/music/Portishead/Roads.flac",
-          format: "flac",
-        },
-      ],
-      state: makeRoom({
-        phase: "lobby",
-        mode: null,
-        round: null,
-        players: [],
-        connected: [],
-      }),
-      joinUrls: ["http://192.168.1.5:4317/join?room=ABC"],
-      localJoinUrl: "http://127.0.0.1:4317/join?room=ABC",
-      nativeDialog: true,
-    };
+  test("HostPage handles NoToken, LoadFailed, tracks modal Escape, and AudioPlaybackError track skipping", () => {
+    // NoToken lifecycle stage
+    Effect.gen(function* () {
+      const scene = yield* HtmlScene.make(HostPage, {});
+      scene
+        .expectMount(HostAudioMount({ muted: false }))
+        .expectMount(ParticleOrbMount({ playing: false, endsAt: 0, offset: 0 }))
+        .expectExact(BootstrapHostCommand.make())
+        .resolve(BootstrapHostCommand, { token: "", muted: false, sound: true })
+        .expect(Locator.text("Open Name the Artist")).toExist();
+    }).pipe(Effect.scoped, Effect.runSync);
 
+    // LoadFailed lifecycle stage
+    Effect.gen(function* () {
+      const scene = yield* HtmlScene.make(HostPage, {});
+      scene
+        .expectMount(HostAudioMount({ muted: false }))
+        .expectMount(ParticleOrbMount({ playing: false, endsAt: 0, offset: 0 }))
+        .expectExact(BootstrapHostCommand.make())
+        .resolve(BootstrapHostCommand, {
+          token: "host-tok",
+          muted: false,
+          sound: true,
+        })
+        .expectExact(LoadHostInfoCommand)
+        .fail(
+          LoadHostInfoCommand,
+          new HostApiError({
+            operation: "host",
+            stage: "request",
+            message: "Couldn’t reach the local game. Try again.",
+          }),
+        )
+        .expect(Locator.text("Couldn’t open your library")).toExist()
+        .expect(HtmlLocator.role("alert")).toHaveText(
+          "Couldn’t reach the local game. Try again.",
+        );
+    }).pipe(Effect.scoped, Effect.runSync);
+
+    // Ready stage: tracks modal, Escape, and AudioPlaybackError skipping the failing track on retry
     Effect.gen(function* () {
       const scene = yield* HtmlScene.make(HostPage, {});
 
@@ -198,7 +283,7 @@ describe("Effect UI components", () => {
         })
         .expectMount(HostAudioMount({ muted: true }))
         .expectExact(LoadHostInfoCommand)
-        .resolve(LoadHostInfoCommand, info)
+        .resolve(LoadHostInfoCommand, sampleInfo)
         .subscription(
           'room:"host=host-tok"',
           HostMessage.RoomReceived({ event: RoomEvent.Connected() }),
@@ -206,7 +291,10 @@ describe("Effect UI components", () => {
         .subscription(
           'room:"host=host-tok"',
           HostMessage.RoomReceived({
-            event: RoomEvent.StateReceived({ state: info.state, offset: 0 }),
+            event: RoomEvent.StateReceived({
+              state: sampleInfo.state,
+              offset: 0,
+            }),
           }),
         )
         .expect(Locator.text("Name that artist.")).toExist()
@@ -220,19 +308,46 @@ describe("Effect UI components", () => {
         .fireDocument("keydown", { key: "Escape", modal: true })
         .expect(HtmlLocator.role("dialog", { name: "Music library" })).toBeAbsent();
 
+      // Solo configure fails during audio playback of track t1; server already moved to solo lobby.
+      const soloLobby = makeRoom({
+        phase: "lobby",
+        mode: "solo",
+        round: null,
+        roundNumber: 0,
+      });
+
       scene
         .click(HtmlLocator.role("button", { name: "Play solo" }))
         .expectExact(ConfigureGameCommand)
+        .fail(
+          ConfigureGameCommand,
+          new AudioPlaybackError({
+            trackId: "t1",
+            stage: "load",
+            message:
+              "Could not play “Aerodynamic”. Start the round again to try another track.",
+          }),
+        )
+        .subscription(
+          'room:"host=host-tok"',
+          HostMessage.RoomReceived({
+            event: RoomEvent.StateReceived({ state: soloLobby, offset: 0 }),
+          }),
+        )
+        .expect(HtmlLocator.role("alert")).toHaveText(
+          "Could not play “Aerodynamic”. Start the round again to try another track.",
+        )
+        .click(HtmlLocator.role("button", { name: "Try again" }))
+        .expectExact(StartRoundCommand)
         .check((current) => {
           expect(current.pending[0]?.command.args).toEqual({
             token: "host-tok",
-            mode: "solo",
-            roundLimit: 5,
             sound: true,
+            skip: ["t1"],
             trackTitles: { t1: "Aerodynamic", t2: "Roads" },
           });
         })
-        .resolve(ConfigureGameCommand, { clearSkipped: true });
+        .resolve(StartRoundCommand, {});
     }).pipe(Effect.scoped, Effect.runSync);
   });
 
