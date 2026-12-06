@@ -1,5 +1,14 @@
-import { index, route, type RouteConfig } from "@react-router/dev/routes";
-export default [
-  index("routes/host.tsx"),
-  route("join", "routes/player.tsx"),
-] satisfies RouteConfig;
+import { Schema } from "effect";
+import { Route } from "effect/ui";
+
+export const AppRoute = Route.union({
+  Host: Route.make("/"),
+  Player: Route.make("/join", {
+    search: {
+      room: Schema.optional(Schema.String),
+    },
+  }),
+  NotFound: Route.make("/*"),
+});
+
+export type AppRoute = typeof AppRoute.Type;

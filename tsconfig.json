@@ -1,24 +1,16 @@
 {
   "extends": "./.hutch/devkit/tsconfig.json",
-  "include": [
-    "app/**/*",
-    "src/**/*",
-    "scripts/**/*",
-    "tests/**/*",
-    ".react-router/types/**/*"
-  ],
+  "include": ["app/**/*", "src/**/*", "scripts/**/*", "tests/**/*"],
   "compilerOptions": {
     "lib": ["DOM", "DOM.Iterable", "ES2023"],
     "types": ["bun"],
     "target": "ES2023",
     "module": "ESNext",
     "moduleResolution": "Bundler",
-    "jsx": "react-jsx",
     "strict": true,
     "skipLibCheck": true,
     "noEmit": true,
     "allowImportingTsExtensions": true,
-    "rootDirs": [".", ".react-router/types"],
     "ignoreDeprecations": "6.0"
   }
 }
