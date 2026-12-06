@@ -1,5 +1,6 @@
 import { test, expect, spyOn } from "bun:test";
-import { createActor, SimulatedClock } from "xstate";
+import { Effect } from "effect";
+import { TestClock } from "effect/testing";
 import {
   mkdtemp,
   mkdir,
@@ -10,7 +11,7 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { makeGameMachine, publicState, SOLO_ID } from "../src/shared/game";
+import { GameRoom, publicState, SOLO_ID } from "../src/shared/game";
 import { Library } from "../src/host/library";
 import { startHost } from "../src/host/server";
 const round = {
@@ -20,62 +21,71 @@ const round = {
   title: "Secret title",
   options: ["Amber", "Moss"],
 };
-test("authoritative scoring: first answer wins, late answers fail, answers stay private until reveal", () => {
-  const clock = new SimulatedClock();
-  const actor = createActor(makeGameMachine(), { clock });
-  actor.start();
-  actor.send({ type: "CONFIGURE", mode: "group", roundLimit: 5 });
-  for (const id of ["a", "b", "c", "d"])
-    actor.send({ type: "JOIN", id, name: id });
-  actor.send({ type: "START", round, now: 1000 });
-  actor.send({ type: "ANSWER", id: "a", option: "Amber", now: 2000 });
-  actor.send({ type: "ANSWER", id: "a", option: "Moss", now: 2100 });
-  actor.send({ type: "ANSWER", id: "b", option: "Moss", now: 3000 });
-  actor.send({ type: "ANSWER", id: "c", option: "Amber", now: 21_000 });
-  actor.send({ type: "ANSWER", id: "d", option: "Amber", now: 20_999 });
-  const context = actor.getSnapshot().context;
-  expect(context.endsAt).toBe(21_000);
-  expect(context.answers.a.points).toBe(990);
-  expect(context.answers.d.points).toBe(800);
-  expect(context.answers.a.option).toBe("Amber");
-  expect(context.answers.b.points).toBe(0);
-  expect(context.answers.c).toBeUndefined();
-  const view = publicState("playing", context);
-  expect(view.reveal).toBeNull();
-  expect(view.players.every((p) => p.score === 0)).toBe(true);
-  expect(JSON.stringify(view)).not.toContain("Secret title");
-  expect(JSON.stringify(view)).not.toContain("secret-file-id");
-  clock.increment(19_999);
-  expect(actor.getSnapshot().value).toBe("playing");
-  clock.increment(1);
-  expect(actor.getSnapshot().value).toBe("reveal");
-  const revealed = publicState("reveal", actor.getSnapshot().context);
-  expect(revealed.players[0].score).toBe(990);
-  expect(revealed.reveal?.timedOut).toBe(true);
-  actor.stop();
+test("authoritative scoring: first answer wins, late answers fail, answers stay private until reveal", async () => {
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const room = yield* GameRoom;
+      yield* room.configure("group", 5);
+      for (const id of ["a", "b", "c", "d"]) {
+        yield* room.join(id, id);
+      }
+      yield* room.start(round, 1000);
+      yield* room.answer("a", "Amber", 2000);
+      yield* room.answer("a", "Moss", 2100);
+      yield* room.answer("b", "Moss", 3000);
+      yield* room.answer("c", "Amber", 21_000);
+      yield* room.answer("d", "Amber", 20_999);
+
+      const { context } = yield* room.snapshot;
+      expect(context.endsAt).toBe(21_000);
+      expect(context.answers.a.points).toBe(990);
+      expect(context.answers.d.points).toBe(800);
+      expect(context.answers.a.option).toBe("Amber");
+      expect(context.answers.b.points).toBe(0);
+      expect(context.answers.c).toBeUndefined();
+
+      const view = publicState("playing", context);
+      expect(view.reveal).toBeNull();
+      expect(view.players.every((p) => p.score === 0)).toBe(true);
+      expect(JSON.stringify(view)).not.toContain("Secret title");
+      expect(JSON.stringify(view)).not.toContain("secret-file-id");
+
+      yield* TestClock.adjust("19999 millis");
+      expect((yield* room.snapshot).phase).toBe("playing");
+      yield* TestClock.adjust("1 millis");
+      const revealedSnap = yield* room.snapshot;
+      expect(revealedSnap.phase).toBe("reveal");
+      const revealed = publicState("reveal", revealedSnap.context);
+      expect(revealed.players[0].score).toBe(990);
+      expect(revealed.reveal?.timedOut).toBe(true);
+    }).pipe(Effect.provide(GameRoom.layer), Effect.provide(TestClock.layer())),
+  );
 });
-test("solo answers reveal immediately, complete a game and reset the score", () => {
-  const actor = createActor(makeGameMachine(), { clock: new SimulatedClock() });
-  actor.start();
-  actor.send({ type: "CONFIGURE", mode: "solo", roundLimit: 1 });
-  actor.send({ type: "START", round, now: 1000 });
-  actor.send({ type: "ANSWER", id: SOLO_ID, option: "Amber", now: 2000 });
-  const result = actor.getSnapshot();
-  expect(result.value).toBe("reveal");
-  const revealed = publicState("reveal", result.context);
-  expect(revealed.complete).toBe(true);
-  expect(revealed.reveal?.timedOut).toBe(false);
-  expect(result.context.players[SOLO_ID].score).toBe(990);
-  actor.send({
-    type: "START",
-    round: { ...round, id: "r2", trackId: "t2" },
-    now: 3000,
-  });
-  expect(actor.getSnapshot().context.played).toHaveLength(1);
-  actor.send({ type: "RESET" });
-  expect(actor.getSnapshot().context.mode).toBeNull();
-  expect(actor.getSnapshot().context.players).toEqual({});
-  actor.stop();
+
+test("solo answers reveal immediately, complete a game and reset the score", async () => {
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const room = yield* GameRoom;
+      yield* room.configure("solo", 1);
+      yield* room.start(round, 1000);
+      yield* room.answer(SOLO_ID, "Amber", 2000);
+
+      const result = yield* room.snapshot;
+      expect(result.phase).toBe("reveal");
+      const revealed = publicState("reveal", result.context);
+      expect(revealed.complete).toBe(true);
+      expect(revealed.reveal?.timedOut).toBe(false);
+      expect(result.context.players[SOLO_ID].score).toBe(990);
+
+      yield* room.start({ ...round, id: "r2", trackId: "t2" }, 3000);
+      expect((yield* room.snapshot).context.played).toHaveLength(1);
+
+      yield* room.reset;
+      const cleared = yield* room.snapshot;
+      expect(cleared.context.mode).toBeNull();
+      expect(cleared.context.players).toEqual({});
+    }).pipe(Effect.provide(GameRoom.layer), Effect.provide(TestClock.layer())),
+  );
 });
 
 test("library indexes original nested paths, ignores symlinks, deduplicates and survives reopen", async () => {
@@ -217,9 +227,9 @@ test("HTTP and real WebSocket clients: join, answer, reconnect; audio and librar
     expect((await lock).option).toBe(pickedArtist);
     const reconnect = await enter("changed", a.token);
     expect(reconnect.id).toBe(a.id);
-    expect(Object.keys(host.actor.getSnapshot().context.players)).toHaveLength(
-      2,
-    );
+    expect(
+      Object.keys((await Effect.runPromise(host.room.snapshot)).context.players),
+    ).toHaveLength(2);
     const revealed = waitMessage(wb, "state");
     await fetch(base + "/api/end", {
       method: "POST",

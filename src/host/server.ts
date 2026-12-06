@@ -1,17 +1,44 @@
-import { createActor } from "xstate";
 import { randomBytes } from "node:crypto";
-import { networkInterfaces } from "node:os";
 import { mkdir } from "node:fs/promises";
+import { networkInterfaces } from "node:os";
 import { join, resolve, sep } from "node:path";
-import { Library, type Track } from "./library";
+import type { ServerWebSocket } from "bun";
+import { Effect, Exit, Option, Schema, Scope, Stream } from "effect";
+
 import {
-  makeGameMachine,
+  makeGameRoom,
   publicState,
   SOLO_ID,
+  type GameSnapshot,
   type Round,
 } from "../shared/game";
-import type { ServerWebSocket } from "bun";
+import {
+  ClientWsMessage,
+  ConfigureGameRequest,
+  FolderImportRequest,
+  ImportRequest,
+  JoinRequest,
+  PrepareRoundRequest,
+  RemoveTrackRequest,
+  RenamePlayerRequest,
+  StartRoundRequest,
+  type RoomState,
+  type Track,
+} from "../shared/protocol";
+import { Library } from "./library";
+
 type SocketData = { playerId: string | null; host: boolean };
+
+const decodeJoinRequest = Schema.decodeUnknownOption(JoinRequest);
+const decodeConfigureGame = Schema.decodeUnknownOption(ConfigureGameRequest);
+const decodeFolderImport = Schema.decodeUnknownOption(FolderImportRequest);
+const decodeImportRequest = Schema.decodeUnknownOption(ImportRequest);
+const decodeRemoveTrack = Schema.decodeUnknownOption(RemoveTrackRequest);
+const decodeRenamePlayer = Schema.decodeUnknownOption(RenamePlayerRequest);
+const decodePrepareRound = Schema.decodeUnknownOption(PrepareRoundRequest);
+const decodeStartRound = Schema.decodeUnknownOption(StartRoundRequest);
+const decodeClientWs = Schema.decodeUnknownOption(ClientWsMessage);
+
 export async function startHost(options: {
   assets: string;
   dataDir: string;
@@ -22,14 +49,18 @@ export async function startHost(options: {
 }) {
   await mkdir(options.dataDir, { recursive: true });
   const library = new Library(join(options.dataDir, "library.sqlite"));
+  const scope = Effect.runSync(Scope.make());
+  const room = await Effect.runPromise(
+    makeGameRoom().pipe(Scope.provide(scope)),
+  );
+
   const hostToken = randomBytes(24).toString("hex");
   let invite = randomBytes(16).toString("hex");
   let importing = false;
   const players = new Map<string, string>();
   const sockets = new Set<ServerWebSocket<SocketData>>();
-  const actor = createActor(makeGameMachine());
-  actor.start();
   let pending: Round | null = null;
+
   const addresses = () => [
     ...new Set(
       Object.values(networkInterfaces())
@@ -38,21 +69,41 @@ export async function startHost(options: {
         .map((a) => a.address),
     ),
   ];
+
   const connected = () =>
-    new Set([...sockets].map((s) => s.data.playerId).filter(Boolean));
-  const state = () => {
-    const s = actor.getSnapshot();
-    return {
-      ...publicState(String(s.value), s.context),
-      serverNow: Date.now(),
-      connected: [...connected()],
-    };
+    new Set(
+      [...sockets]
+        .map((s) => s.data.playerId)
+        .filter((id): id is string => Boolean(id)),
+    );
+
+  const toRoomState = (snap: GameSnapshot): RoomState => ({
+    ...publicState(snap.phase, snap.context),
+    serverNow: Date.now(),
+    connected: [...connected()],
+  });
+
+  const currentSnapshot = () => Effect.runPromise(room.snapshot);
+  const currentState = async () => toRoomState(await currentSnapshot());
+
+  const broadcastSnapshot = (snap: GameSnapshot) => {
+    const payload = JSON.stringify({ type: "state", state: toRoomState(snap) });
+    for (const ws of sockets) {
+      ws.send(payload);
+    }
   };
-  const broadcast = () => {
-    for (const ws of sockets)
-      ws.send(JSON.stringify({ type: "state", state: state() }));
+
+  const broadcastCurrent = async () => {
+    broadcastSnapshot(await currentSnapshot());
   };
-  actor.subscribe(broadcast);
+
+  // Stream every state transition from GameRoom's PubSub to connected sockets.
+  Effect.runFork(
+    Stream.runForEach(room.changes, (snap) =>
+      Effect.sync(() => broadcastSnapshot(snap)),
+    ).pipe(Scope.provide(scope)),
+  );
+
   const json = (value: unknown, status = 200) =>
     Response.json(value, {
       status,
@@ -63,6 +114,7 @@ export async function startHost(options: {
     });
   const fail = (message: string, status = 400) =>
     json({ error: message }, status);
+
   const server = Bun.serve<SocketData>({
     hostname: options.hostname ?? "0.0.0.0",
     port: options.port ?? 4317,
@@ -84,6 +136,7 @@ export async function startHost(options: {
         (req.headers.get("authorization") === `Bearer ${hostToken}` ||
           (["/ws", "/api/audio"].some((p) => url.pathname.startsWith(p)) &&
             url.searchParams.get("host") === hostToken));
+
       try {
         if (url.pathname === "/ws") {
           const playerId =
@@ -92,9 +145,12 @@ export async function startHost(options: {
           if (srv.upgrade(req, { data: { playerId, host: isHost } })) return;
           return fail("WebSocket upgrade failed");
         }
+
         if (url.pathname === "/api/join" && req.method === "POST") {
-          const body = await req.json();
-          const snapshot = actor.getSnapshot();
+          const decoded = decodeJoinRequest(await req.json());
+          if (Option.isNone(decoded)) return fail("Invalid request");
+          const body = decoded.value;
+          const snapshot = await currentSnapshot();
           if (body.invite !== invite || snapshot.context.mode !== "group")
             return fail(
               "This invitation has expired. Scan the current QR code.",
@@ -105,52 +161,60 @@ export async function startHost(options: {
               ? players.get(body.token)
               : undefined;
           if (existing) return json({ id: existing, token: body.token });
-          if (!snapshot.matches("lobby"))
+          if (snapshot.phase !== "lobby")
             return fail(
               "This game has started. Ask the host to open a new room.",
               409,
             );
           if (players.size >= 32) return fail("Room is full", 409);
-          const id = randomBytes(8).toString("hex"),
-            token = randomBytes(24).toString("hex");
+          const id = randomBytes(8).toString("hex");
+          const token = randomBytes(24).toString("hex");
           players.set(token, id);
           const name =
             String(body.name ?? "")
               .trim()
               .slice(0, 32) || `Player ${players.size}`;
-          actor.send({ type: "JOIN", id, name });
+          await Effect.runPromise(room.join(id, name));
           return json({ id, token });
         }
+
         if (url.pathname.startsWith("/api/")) {
           if (!isHost) return fail("Host access required", 403);
+
           if (url.pathname === "/api/host" && req.method === "GET")
             return json({
               tracks: library.all(),
-              state: state(),
+              state: await currentState(),
               joinUrls: addresses().map(
                 (a) => `http://${a}:${srv.port}/join?room=${invite}`,
               ),
               localJoinUrl: `http://127.0.0.1:${srv.port}/join?room=${invite}`,
-              nativeDialog: !!options.chooseFolder,
+              nativeDialog: Boolean(options.chooseFolder),
             });
+
           if (url.pathname === "/api/game" && req.method === "POST") {
-            const body = await req.json();
+            const decoded = decodeConfigureGame(await req.json());
+            if (Option.isNone(decoded)) return fail("Invalid request");
+            const body = decoded.value;
             const tracks = library.all();
-            if (actor.getSnapshot().context.mode || importing)
+            const snapshot = await currentSnapshot();
+            if (snapshot.context.mode || importing)
               return fail("Finish setting up the current game first", 409);
             if (body.mode !== "solo" && body.mode !== "group")
               return fail("Choose a game mode");
-            if (![5, 10, 20].includes(body.roundLimit))
+            if (
+              typeof body.roundLimit !== "number" ||
+              ![5, 10, 20].includes(body.roundLimit)
+            )
               return fail("Choose a round count");
             if (new Set(tracks.map((track) => track.artist)).size < 2)
               return fail("Add music from at least two artists");
-            actor.send({
-              type: "CONFIGURE",
-              mode: body.mode,
-              roundLimit: Math.min(body.roundLimit, tracks.length),
-            });
-            return json({ state: state() });
+            const next = await Effect.runPromise(
+              room.configure(body.mode, Math.min(body.roundLimit, tracks.length)),
+            );
+            return json({ state: toRoomState(next) });
           }
+
           if (url.pathname === "/api/reset" && req.method === "POST") {
             pending = null;
             invite = randomBytes(16).toString("hex");
@@ -158,17 +222,21 @@ export async function startHost(options: {
             for (const socket of sockets) {
               if (socket.data.playerId) socket.close(4001, "Room closed");
             }
-            actor.send({ type: "RESET" });
-            return json({ state: state() });
+            const next = await Effect.runPromise(room.reset);
+            return json({ state: toRoomState(next) });
           }
+
           if (url.pathname === "/api/folder" && req.method === "POST") {
             if (!options.chooseFolder)
               return fail(
                 "Native folder dialog is only available in the desktop app",
                 409,
               );
-            const body = await req.json();
-            if (actor.getSnapshot().context.mode || importing)
+            const decoded = decodeFolderImport(await req.json());
+            if (Option.isNone(decoded)) return fail("Invalid request");
+            const body = decoded.value;
+            const snapshot = await currentSnapshot();
+            if (snapshot.context.mode || importing)
               return fail("Finish the current game or import first", 409);
             importing = true;
             srv.timeout(req, 0);
@@ -183,9 +251,13 @@ export async function startHost(options: {
               importing = false;
             }
           }
+
           if (url.pathname === "/api/import" && req.method === "POST") {
-            const body = await req.json();
-            if (actor.getSnapshot().context.mode || importing)
+            const decoded = decodeImportRequest(await req.json());
+            if (Option.isNone(decoded)) return fail("Invalid request");
+            const body = decoded.value;
+            const snapshot = await currentSnapshot();
+            if (snapshot.context.mode || importing)
               return fail("Finish the current game or import first", 409);
             if (
               !Array.isArray(body.paths) ||
@@ -197,7 +269,7 @@ export async function startHost(options: {
             try {
               return json(
                 await library.import(
-                  body.paths,
+                  body.paths as string[],
                   body.asOneArtist === true || body.layout === "artists",
                 ),
               );
@@ -205,29 +277,38 @@ export async function startHost(options: {
               importing = false;
             }
           }
+
           if (url.pathname === "/api/remove-track" && req.method === "POST") {
-            const body = await req.json();
-            if (actor.getSnapshot().context.mode || importing)
+            const decoded = decodeRemoveTrack(await req.json());
+            if (Option.isNone(decoded)) return fail("Invalid request");
+            const snapshot = await currentSnapshot();
+            if (snapshot.context.mode || importing)
               return fail("Finish the current game or import first", 409);
-            library.remove(String(body.id));
+            library.remove(String(decoded.value.id));
             return json({ ok: true });
           }
+
           if (url.pathname === "/api/rename" && req.method === "POST") {
-            const body = await req.json();
-            actor.send({
-              type: "RENAME",
-              id: String(body.id),
-              name: String(body.name).trim().slice(0, 32) || "Player",
-            });
+            const decoded = decodeRenamePlayer(await req.json());
+            if (Option.isNone(decoded)) return fail("Invalid request");
+            await Effect.runPromise(
+              room.rename(
+                String(decoded.value.id),
+                String(decoded.value.name).trim().slice(0, 32) || "Player",
+              ),
+            );
             return json({ ok: true });
           }
+
           if (url.pathname === "/api/prepare" && req.method === "POST") {
-            const body = await req.json();
-            const snapshot = actor.getSnapshot();
+            const decoded = decodePrepareRound(await req.json());
+            if (Option.isNone(decoded)) return fail("Invalid request");
+            const body = decoded.value;
+            const snapshot = await currentSnapshot();
             const { mode, played, roundLimit } = snapshot.context;
             if (
               !mode ||
-              snapshot.matches("playing") ||
+              snapshot.phase === "playing" ||
               played.length >= roundLimit
             )
               return fail("A round cannot start right now", 409);
@@ -248,14 +329,14 @@ export async function startHost(options: {
             if (!artistPools.length)
               return fail("No playable tracks remain in this game", 409);
             const artistTracks =
-              artistPools[Math.floor(Math.random() * artistPools.length)];
+              artistPools[Math.floor(Math.random() * artistPools.length)]!;
             const track =
-              artistTracks[Math.floor(Math.random() * artistTracks.length)];
-            const artists = [...new Set(tracks.map((track) => track.artist))];
+              artistTracks[Math.floor(Math.random() * artistTracks.length)]!;
+            const artists = [...new Set(tracks.map((entry) => entry.artist))];
             const shuffled = <T>(list: T[]) => {
               for (let i = list.length - 1; i > 0; i--) {
                 const j = Math.floor(Math.random() * (i + 1));
-                [list[i], list[j]] = [list[j], list[i]];
+                [list[i], list[j]] = [list[j]!, list[i]!];
               }
               return list;
             };
@@ -274,22 +355,28 @@ export async function startHost(options: {
             };
             return json({ id: pending.id, trackId: track.id });
           }
+
           if (url.pathname === "/api/start" && req.method === "POST") {
-            const body = await req.json();
+            const decoded = decodeStartRound(await req.json());
+            if (Option.isNone(decoded)) return fail("Invalid request");
+            const snapshot = await currentSnapshot();
             if (
               !pending ||
-              body.id !== pending.id ||
-              actor.getSnapshot().matches("playing")
+              decoded.value.id !== pending.id ||
+              snapshot.phase === "playing"
             )
               return fail("Round was not prepared", 409);
-            actor.send({ type: "START", round: pending, now: Date.now() });
+            const roundToStart = pending;
             pending = null;
+            await Effect.runPromise(room.start(roundToStart, Date.now()));
             return json({ ok: true });
           }
+
           if (url.pathname === "/api/end" && req.method === "POST") {
-            actor.send({ type: "END" });
+            await Effect.runPromise(room.end);
             return json({ ok: true });
           }
+
           if (
             url.pathname.startsWith("/api/audio/") &&
             ["GET", "HEAD"].includes(req.method)
@@ -349,8 +436,10 @@ export async function startHost(options: {
               headers: { ...headers, "Content-Length": String(size) },
             });
           }
+
           return fail("Unknown operation", 404);
         }
+
         if (!["GET", "HEAD"].includes(req.method))
           return fail("Method not allowed", 405);
         const path = resolve(
@@ -388,31 +477,42 @@ export async function startHost(options: {
     websocket: {
       open(ws) {
         sockets.add(ws);
-        broadcast();
+        void broadcastCurrent();
       },
       close(ws) {
         sockets.delete(ws);
-        broadcast();
+        void broadcastCurrent();
       },
       message(ws, raw) {
         if (raw.length > 4096) {
           ws.close(1009);
           return;
         }
+        let parsed: unknown;
         try {
-          const msg = JSON.parse(String(raw));
-          if (msg.type === "ping") {
-            ws.send(
-              JSON.stringify({
-                type: "pong",
-                sentAt: msg.sentAt,
-                serverNow: Date.now(),
-              }),
-            );
-            return;
-          }
-          if (msg.type !== "answer") return;
-          const before = actor.getSnapshot();
+          parsed = JSON.parse(String(raw));
+        } catch {
+          ws.send(JSON.stringify({ type: "error", error: "Invalid message" }));
+          return;
+        }
+        const decoded = decodeClientWs(parsed);
+        if (Option.isNone(decoded)) {
+          return;
+        }
+        const msg = decoded.value;
+        if (msg.type === "ping") {
+          ws.send(
+            JSON.stringify({
+              type: "pong",
+              sentAt: msg.sentAt,
+              serverNow: Date.now(),
+            }),
+          );
+          return;
+        }
+
+        void (async () => {
+          const before = await currentSnapshot();
           const playerId =
             ws.data.host && before.context.mode === "solo"
               ? SOLO_ID
@@ -420,7 +520,7 @@ export async function startHost(options: {
           if (!playerId || (!ws.data.host && !before.context.players[playerId]))
             return;
           if (
-            !before.matches("playing") ||
+            before.phase !== "playing" ||
             msg.roundId !== before.context.round?.id
           ) {
             ws.send(
@@ -428,39 +528,36 @@ export async function startHost(options: {
             );
             return;
           }
-          actor.send({
-            type: "ANSWER",
-            id: playerId,
-            option: String(msg.option),
-            now: Date.now(),
-          });
-          const answer = actor.getSnapshot().context.answers[playerId];
+          const after = await Effect.runPromise(
+            room.answer(playerId, msg.option, Date.now()),
+          );
+          const answer = after.context.answers[playerId];
           if (answer) {
             ws.send(JSON.stringify({ type: "locked", option: answer.option }));
-          } else
+          } else {
             ws.send(
               JSON.stringify({
                 type: "error",
                 error: "Answer was not accepted.",
               }),
             );
-        } catch {
-          ws.send(JSON.stringify({ type: "error", error: "Invalid message" }));
-        }
+          }
+        })();
       },
     },
   });
+
   const hostUrl = `http://127.0.0.1:${server.port}/#host=${hostToken}`;
   return {
     server,
-    actor,
+    room,
     library,
     hostToken,
     invite,
     hostUrl,
     stop() {
       for (const ws of sockets) ws.close();
-      actor.stop();
+      void Effect.runPromise(Scope.close(scope, Exit.void));
       server.stop(true);
       library.close();
     },
