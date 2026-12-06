@@ -3,6 +3,9 @@ import { Schema } from "effect";
 export const GameMode = Schema.Literals(["solo", "group"]);
 export type GameMode = typeof GameMode.Type;
 
+export const RoundLimit = Schema.Literals([5, 10, 20]);
+export type RoundLimit = typeof RoundLimit.Type;
+
 export const GamePhase = Schema.Literals(["lobby", "playing", "reveal"]);
 export type GamePhase = typeof GamePhase.Type;
 
@@ -111,18 +114,18 @@ export const JoinResponse = Schema.Struct({
 export type JoinResponse = typeof JoinResponse.Type;
 
 // ---------------------------------------------------------------------------
-// Request payloads decoded on the host server
+// Strict request payloads decoded on the host server
 // ---------------------------------------------------------------------------
 
 export const JoinRequest = Schema.Struct({
-  invite: Schema.optional(Schema.String),
+  invite: Schema.String,
   name: Schema.optional(Schema.String),
   token: Schema.optional(Schema.String),
 });
 
 export const ConfigureGameRequest = Schema.Struct({
-  mode: Schema.optional(Schema.Unknown),
-  roundLimit: Schema.optional(Schema.Unknown),
+  mode: GameMode,
+  roundLimit: RoundLimit,
 });
 
 export const FolderImportRequest = Schema.Struct({
@@ -131,26 +134,26 @@ export const FolderImportRequest = Schema.Struct({
 });
 
 export const ImportRequest = Schema.Struct({
-  paths: Schema.optional(Schema.Unknown),
+  paths: Schema.Array(Schema.String).check(Schema.isMaxLength(20)),
   asOneArtist: Schema.optional(Schema.Boolean),
   layout: Schema.optional(Schema.String),
 });
 
 export const RemoveTrackRequest = Schema.Struct({
-  id: Schema.Unknown,
+  id: Schema.String,
 });
 
 export const RenamePlayerRequest = Schema.Struct({
-  id: Schema.Unknown,
-  name: Schema.Unknown,
+  id: Schema.String,
+  name: Schema.String,
 });
 
 export const PrepareRoundRequest = Schema.Struct({
-  skip: Schema.optional(Schema.Unknown),
+  skip: Schema.optional(Schema.Array(Schema.String)),
 });
 
 export const StartRoundRequest = Schema.Struct({
-  id: Schema.optional(Schema.String),
+  id: Schema.String,
 });
 
 // ---------------------------------------------------------------------------
@@ -195,6 +198,11 @@ export type ServerWsMessage = typeof ServerWsMessage.Type;
 // Typed domain errors
 // ---------------------------------------------------------------------------
 
+export class HttpError extends Schema.TaggedError<HttpError>()("HttpError", {
+  status: Schema.Number,
+  message: Schema.String,
+}) {}
+
 export class HostApiError extends Schema.TaggedError<HostApiError>()(
   "HostApiError",
   {
@@ -204,6 +212,29 @@ export class HostApiError extends Schema.TaggedError<HostApiError>()(
     message: Schema.String,
   },
 ) {}
+
+export class AudioPlaybackError extends Schema.TaggedError<AudioPlaybackError>()(
+  "AudioPlaybackError",
+  {
+    trackId: Schema.String,
+    stage: Schema.Literals(["load", "seek", "play"]),
+    message: Schema.String,
+  },
+) {}
+
+export class JoinRoomError extends Schema.TaggedError<JoinRoomError>()(
+  "JoinRoomError",
+  {
+    message: Schema.String,
+  },
+) {}
+
+export const ClientError = Schema.Union([
+  HostApiError,
+  AudioPlaybackError,
+  JoinRoomError,
+]);
+export type ClientError = typeof ClientError.Type;
 
 export class LibraryError extends Schema.TaggedError<LibraryError>()(
   "LibraryError",
