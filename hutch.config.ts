@@ -1,1 +1,1 @@
-export default { electrobun: { version: "2.0.6" }, packageManager: "bun" };
+export default { electrobun: { version: "2.0.8" }, packageManager: "bun" };

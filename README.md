@@ -6,7 +6,7 @@ A Mac plays a clip from your library. You name the artist. Friends on the same n
 
 <sub>Demo library with made-up artists.</sub>
 
-Apple Silicon, Node.js 22.22 or newer, Bun 1.4.4. The first desktop build downloads the Electrobun version in [hutch.config.ts](hutch.config.ts).
+Apple Silicon, Node.js 26 (LTS), Bun 1.4.5. With [proto](https://moonrepo.dev/proto), `proto use` installs that Node version from [.prototools](.prototools). The first desktop build downloads the Electrobun version in [hutch.config.ts](hutch.config.ts).
 
 ```sh
 bun install --frozen-lockfile
