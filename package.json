@@ -3,7 +3,7 @@
   "version": "0.1.1",
   "private": true,
   "license": "MIT",
-  "packageManager": "bun@1.4.5",
+  "packageManager": "bun@1.5.0",
   "type": "module",
   "scripts": {
     "prepare:desktop": "electrobun prepare",
@@ -27,7 +27,7 @@
   },
   "devDependencies": {
     "@tailwindcss/vite": "4.3.5",
-    "@types/bun": "1.4.5",
+    "@types/bun": "1.5.0",
     "electrobun": "2.0.8",
     "tailwindcss": "4.3.5",
     "typescript": "6.0.3",
