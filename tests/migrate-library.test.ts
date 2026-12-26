@@ -12,7 +12,8 @@ test("migrates a live library once without modifying or overwriting either index
   await mkdir(oldDir);
   const old = new Database(join(oldDir, "library.sqlite"));
   try {
-    old.exec("PRAGMA journal_mode=WAL; CREATE TABLE tracks (title TEXT)");
+    old.run("PRAGMA journal_mode=WAL");
+    old.run("CREATE TABLE tracks (title TEXT)");
     old.run("INSERT INTO tracks VALUES (?)", ["Original track"]);
 
     await migrateLibrary(oldDir, newDir);

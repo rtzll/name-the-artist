@@ -41,7 +41,16 @@ Guesses are WebSocket messages, `{ type: "answer" }`, checked against the open r
 
 `bun run dev` builds, then serves the window from Vite at `127.0.0.1:5173` and proxies `/api` and `/ws` to the game server. Phones still get the UI bundled at startup. Reloading the window reconnects, and can cut off the clip. Server and desktop changes need a restart. `NTA_HMR_PORT` moves Vite and has to differ from `NTA_PORT`.
 
-`bun run dev:bundled` skips Vite. Also: `bun run typecheck`, `bun test`, `bun run build`, `bun run package`.
+`bun run dev:bundled` skips Vite. `bun run package` builds the stable app.
+
+To run the CI checks after installing dependencies, prepare the Electrobun devkit first. TypeScript extends its generated `tsconfig.json`.
+
+```sh
+bun run prepare:desktop
+bun run typecheck
+bun test tests
+bun run build
+```
 
 `bun run fixtures` needs ffmpeg and writes `.dev-data/fixture-library`. `bun run build:web` then `bun run serve:browser` uses port 4318 and `.dev-data/browser`, and prints `NTA_HOST_URL`. That URL is the host. With `NTA_MUTE=1` the printed URL ends in `&mute=1`, and that tab plays no clips or interface sounds.
 
