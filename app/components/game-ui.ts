@@ -50,7 +50,7 @@ export function Sleeve<M, C extends View.Input<M, any>>(
 // ---------------------------------------------------------------------------
 
 const ClockMessage = UiSchema.TaggedEnum({
-  Ticked: { now: Schema.Number },
+  Ticked: { now: Schema.Finite },
 });
 
 function computeRemaining(endsAt: number, offset: number, now: number): number {
@@ -60,11 +60,11 @@ function computeRemaining(endsAt: number, offset: number, now: number): number {
 export const RoundClock = Html.component({
   name: "RoundClock",
   props: Schema.Struct({
-    endsAt: Schema.Number,
-    offset: Schema.Number,
+    endsAt: Schema.Finite,
+    offset: Schema.Finite,
   }),
   model: Schema.Struct({
-    remaining: Schema.Number,
+    remaining: Schema.Finite,
   }),
   message: ClockMessage,
 }).make({
@@ -115,7 +115,7 @@ export const RoundPanel = Html.component({
     room: RoomState,
     playerId: Schema.optional(Schema.String),
     connected: Schema.Boolean,
-    offset: Schema.Number,
+    offset: Schema.Finite,
     locked: Schema.String,
   }),
   model: Schema.Struct({}),

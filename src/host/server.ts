@@ -3,7 +3,7 @@ import { mkdir } from "node:fs/promises";
 import { networkInterfaces } from "node:os";
 import { join, resolve, sep } from "node:path";
 import type { ServerWebSocket } from "bun";
-import { Effect, Exit, Option, Ref, Schema, Scope, Stream } from "effect";
+import { Effect, Exit, Option, Random, Ref, Schema, Scope, Stream } from "effect";
 
 import {
   makeGameRoom,
@@ -24,6 +24,7 @@ import {
   RenamePlayerRequest,
   StartRoundRequest,
   type RoomState,
+  type ServerWsMessage,
   type Track,
 } from "../shared/protocol";
 import { Library } from "./library";
@@ -86,13 +87,8 @@ function decodeBody<A>(
   );
 }
 
-function shuffle<T>(list: readonly T[]): T[] {
-  const copy = [...list];
-  for (let i = copy.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [copy[i], copy[j]] = [copy[j]!, copy[i]!];
-  }
-  return copy;
+function send(ws: ServerWebSocket<SocketData>, message: ServerWsMessage): void {
+  ws.send(JSON.stringify(message));
 }
 
 export async function startHost(options: {
@@ -105,21 +101,19 @@ export async function startHost(options: {
 }) {
   await mkdir(options.dataDir, { recursive: true });
   const library = new Library(join(options.dataDir, "library.sqlite"));
-  const scope = Effect.runSync(Scope.make());
+  const scope = Scope.makeUnsafe();
   const room = await Effect.runPromise(
-    makeGameRoom().pipe(Scope.provide(scope)),
+    makeGameRoom.pipe(Scope.provide(scope)),
   );
 
   const hostToken = randomBytes(24).toString("hex");
   const initialInvite = randomBytes(16).toString("hex");
-  const sessionRef = Effect.runSync(
-    Ref.make<ServerSessionState>({
-      invite: initialInvite,
-      importing: false,
-      pending: null,
-      players: new Map(),
-    }),
-  );
+  const sessionRef = Ref.makeUnsafe<ServerSessionState>({
+    invite: initialInvite,
+    importing: false,
+    pending: null,
+    players: new Map(),
+  });
   const sockets = new Set<ServerWebSocket<SocketData>>();
 
   const addresses = () => [
@@ -398,19 +392,31 @@ export async function startHost(options: {
           return yield* httpFail("No playable tracks remain in this game", 409);
         }
         const artistTracks =
-          artistPools[Math.floor(Math.random() * artistPools.length)]!;
+          artistPools[
+            yield* Random.nextIntBetween(0, artistPools.length, {
+              halfOpen: true,
+            })
+          ]!;
         const track =
-          artistTracks[Math.floor(Math.random() * artistTracks.length)]!;
+          artistTracks[
+            yield* Random.nextIntBetween(0, artistTracks.length, {
+              halfOpen: true,
+            })
+          ]!;
         const artists = [...new Set(tracks.map((entry) => entry.artist))];
+        const others = yield* Random.shuffle(
+          artists.filter((a) => a !== track.artist),
+        );
+        const choices = yield* Random.shuffle([
+          track.artist,
+          ...others.slice(0, 3),
+        ]);
         const prepared: Round = {
           id: randomBytes(8).toString("hex"),
           trackId: track.id,
           artist: track.artist,
           title: track.title,
-          options: shuffle([
-            track.artist,
-            ...shuffle(artists.filter((a) => a !== track.artist)).slice(0, 3),
-          ]),
+          options: choices,
         };
         yield* Ref.update(sessionRef, (current) => ({
           ...current,
@@ -600,7 +606,7 @@ export async function startHost(options: {
         try {
           parsed = JSON.parse(String(raw));
         } catch {
-          ws.send(JSON.stringify({ type: "error", error: "Invalid message" }));
+          send(ws, { type: "error", error: "Invalid message" });
           return;
         }
         const decoded = decodeClientWs(parsed);
@@ -609,13 +615,11 @@ export async function startHost(options: {
         }
         const msg = decoded.value;
         if (msg.type === "ping") {
-          ws.send(
-            JSON.stringify({
-              type: "pong",
-              sentAt: msg.sentAt,
-              serverNow: Date.now(),
-            }),
-          );
+          send(ws, {
+            type: "pong",
+            sentAt: msg.sentAt,
+            serverNow: Date.now(),
+          });
           return;
         }
 
@@ -631,12 +635,10 @@ export async function startHost(options: {
               return;
             }
             if (before._tag !== "Playing" || msg.roundId !== before.round.id) {
-              ws.send(
-                JSON.stringify({
-                  type: "error",
-                  error: "This round has ended.",
-                }),
-              );
+              send(ws, {
+                type: "error",
+                error: "This round has ended.",
+              });
               return;
             }
             const after = yield* room.answer(playerId, msg.option);
@@ -645,14 +647,12 @@ export async function startHost(options: {
                 ? after.answers[playerId]
                 : undefined;
             if (answer) {
-              ws.send(JSON.stringify({ type: "locked", option: answer.option }));
+              send(ws, { type: "locked", option: answer.option });
             } else {
-              ws.send(
-                JSON.stringify({
-                  type: "error",
-                  error: "Answer was not accepted.",
-                }),
-              );
+              send(ws, {
+                type: "error",
+                error: "Answer was not accepted.",
+              });
             }
           }),
         );
@@ -671,7 +671,7 @@ export async function startHost(options: {
     stop() {
       for (const ws of sockets) ws.close();
       void Effect.runPromise(Scope.close(scope, Exit.void));
-      server.stop(true);
+      void server.stop(true);
       library.close();
     },
   };

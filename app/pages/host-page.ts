@@ -76,7 +76,7 @@ const HostSession = UiSchema.TaggedEnum({
     room: Schema.NullOr(RoomState),
     connected: Schema.Boolean,
     roomError: Schema.String,
-    offset: Schema.Number,
+    offset: Schema.Finite,
   },
   Ready: {
     token: Schema.String,
@@ -84,7 +84,7 @@ const HostSession = UiSchema.TaggedEnum({
     room: RoomState,
     connected: Schema.Boolean,
     roomError: Schema.String,
-    offset: Schema.Number,
+    offset: Schema.Finite,
     locked: Schema.String,
     lastRoundId: Schema.String,
     playingRoundId: Schema.NullOr(Schema.String),

@@ -18,6 +18,27 @@ export function reportHostFailure(
   }
 }
 
+export async function requestJoin(body: {
+  readonly invite: string;
+  readonly name: string;
+  readonly token?: string | undefined;
+}): Promise<unknown> {
+  const response = await fetch("/api/join", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const data = (await response.json()) as { error?: unknown };
+  if (!response.ok) {
+    throw new Error(
+      typeof data.error === "string"
+        ? data.error
+        : "Could not join. Check your Wi-Fi connection.",
+    );
+  }
+  return data;
+}
+
 export async function requestHost<T>(
   path: string,
   token: string | null,

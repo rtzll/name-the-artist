@@ -1,10 +1,12 @@
 import {
   Context,
+  Data,
   Duration,
   Effect,
   Fiber,
   Layer,
   Option,
+  Random,
   Ref,
   Schema,
   Scope,
@@ -29,7 +31,7 @@ import {
   PreparedRound,
   RoundLimit,
 } from "../src/shared/protocol";
-import { reportHostFailure, requestHost } from "./host-api";
+import { reportHostFailure, requestHost, requestJoin } from "./host-api";
 import { attachOrbAudio } from "./orb/audio";
 
 // Start with sounds on for installs that carried forward the original off setting.
@@ -166,22 +168,7 @@ export class HostApi extends Context.Service<HostApi, HostApiService>()(
 
     joinRoom: ({ invite, name, token }) =>
       Effect.tryPromise({
-        try: async () => {
-          const response = await fetch("/api/join", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ invite, name, token }),
-          });
-          const data = (await response.json()) as { error?: unknown };
-          if (!response.ok) {
-            throw new Error(
-              typeof data.error === "string"
-                ? data.error
-                : "Could not join. Check your Wi-Fi connection.",
-            );
-          }
-          return data;
-        },
+        try: () => requestJoin({ invite, name, token }),
         catch: (err) =>
           new JoinRoomError({
             message: toMessage(
@@ -208,18 +195,26 @@ export class HostApi extends Context.Service<HostApi, HostApiService>()(
 // HostAudio service (Effect-native media waits & fiber-driven cutoff timer)
 // ---------------------------------------------------------------------------
 
+class MediaWaitError extends Data.TaggedError("MediaWaitError")<{
+  readonly message: string;
+}> {}
+
 function waitForMediaEvent(
   audio: HTMLAudioElement,
   event: "loadeddata" | "seeked",
-): Effect.Effect<void, Error> {
-  return Effect.callback<void, Error>((resume) => {
+): Effect.Effect<void, MediaWaitError> {
+  return Effect.callback<void, MediaWaitError>((resume) => {
     const onReady = () => {
       cleanup();
       resume(Effect.void);
     };
     const onError = () => {
       cleanup();
-      resume(Effect.fail(new Error("This audio file could not be played.")));
+      resume(
+        Effect.fail(
+          new MediaWaitError({ message: "This audio file could not be played." }),
+        ),
+      );
     };
     const cleanup = () => {
       audio.removeEventListener(event, onReady);
@@ -233,7 +228,11 @@ function waitForMediaEvent(
     Effect.flatMap(
       Option.match({
         onNone: () =>
-          Effect.fail(new Error("The audio file took too long to load.")),
+          Effect.fail(
+            new MediaWaitError({
+              message: "The audio file took too long to load.",
+            }),
+          ),
         onSome: () => Effect.void,
       }),
     ),
@@ -245,8 +244,8 @@ export interface HostAudioService {
     element: HTMLAudioElement | null,
   ) => Effect.Effect<void>;
   readonly setSoundEnabled: (enabled: boolean) => Effect.Effect<void>;
-  readonly unlockAudio: () => Effect.Effect<void>;
-  readonly attachOrb: () => Effect.Effect<void>;
+  readonly unlockAudio: Effect.Effect<void>;
+  readonly attachOrb: Effect.Effect<void>;
   readonly playCue: (cue: CueName) => Effect.Effect<void>;
   readonly loadAndPlayTrack: (args: {
     readonly token: string;
@@ -254,7 +253,7 @@ export interface HostAudioService {
     readonly trackTitle?: string | undefined;
   }) => Effect.Effect<void, AudioPlaybackError>;
   readonly scheduleStop: (ms?: number) => Effect.Effect<void>;
-  readonly stop: () => Effect.Effect<void>;
+  readonly stop: Effect.Effect<void>;
 }
 
 export class HostAudio extends Context.Service<HostAudio, HostAudioService>()(
@@ -297,20 +296,18 @@ export class HostAudio extends Context.Service<HostAudio, HostAudioService>()(
             setCuelumeEnabled(enabled);
           }),
 
-        unlockAudio: () =>
-          Effect.sync(() => {
-            void unlockCuelume();
-          }),
+        unlockAudio: Effect.sync(() => {
+          void unlockCuelume();
+        }),
 
-        attachOrb: () =>
-          Ref.get(elementRef).pipe(
-            Effect.tap((el) =>
-              Effect.sync(() => {
-                if (el) attachOrbAudio(el);
-              }),
-            ),
-            Effect.asVoid,
+        attachOrb: Ref.get(elementRef).pipe(
+          Effect.tap((el) =>
+            Effect.sync(() => {
+              if (el) attachOrbAudio(el);
+            }),
           ),
+          Effect.asVoid,
+        ),
 
         playCue: (cue) =>
           Effect.sync(() => {
@@ -353,10 +350,10 @@ export class HostAudio extends Context.Service<HostAudio, HostAudioService>()(
               element.duration - ROUND_MS / 1000 - 0.5,
             );
             if (Number.isFinite(latestStart) && latestStart > 0.1) {
+              const start = yield* Random.nextBetween(0.1, latestStart);
               yield* Effect.suspend(() => {
                 const waiting = waitForMediaEvent(element, "seeked");
-                element.currentTime =
-                  0.1 + Math.random() * (latestStart - 0.1);
+                element.currentTime = start;
                 return waiting;
               }).pipe(Effect.mapError((err) => failPlayback("seek", err)));
             }
@@ -377,7 +374,7 @@ export class HostAudio extends Context.Service<HostAudio, HostAudioService>()(
             yield* Ref.set(stopFiberRef, fiber);
           }),
 
-        stop: () => cancelStop.pipe(Effect.andThen(pauseCurrent)),
+        stop: cancelStop.pipe(Effect.andThen(pauseCurrent)),
       };
     }),
   );
@@ -385,12 +382,12 @@ export class HostAudio extends Context.Service<HostAudio, HostAudioService>()(
   static readonly noop: Layer.Layer<HostAudio> = Layer.succeed(HostAudio, {
     registerElement: () => Effect.void,
     setSoundEnabled: () => Effect.void,
-    unlockAudio: () => Effect.void,
-    attachOrb: () => Effect.void,
+    unlockAudio: Effect.void,
+    attachOrb: Effect.void,
     playCue: () => Effect.void,
     loadAndPlayTrack: () => Effect.void,
     scheduleStop: () => Effect.void,
-    stop: () => Effect.void,
+    stop: Effect.void,
   });
 }
 
@@ -406,9 +403,9 @@ export const HostBootstrap = Schema.Struct({
 export type HostBootstrap = typeof HostBootstrap.Type;
 
 export interface HostStorageService {
-  readonly bootstrapHost: () => Effect.Effect<HostBootstrap>;
+  readonly bootstrapHost: Effect.Effect<HostBootstrap>;
   readonly saveSound: (enabled: boolean) => Effect.Effect<void>;
-  readonly readDarkTheme: () => Effect.Effect<boolean>;
+  readonly readDarkTheme: Effect.Effect<boolean>;
   readonly applyDarkTheme: (dark: boolean) => Effect.Effect<void>;
   readonly getPlayerToken: (invite: string) => Effect.Effect<string | null>;
   readonly savePlayerToken: (
@@ -444,30 +441,29 @@ export class HostStorage extends Context.Service<
   HostStorageService
 >()("nta/HostStorage") {
   static readonly layer: Layer.Layer<HostStorage> = Layer.succeed(HostStorage, {
-    bootstrapHost: () =>
-      Effect.sync(() => {
-        if (typeof window === "undefined") {
-          return { token: "", muted: false, sound: true };
-        }
-        const params = new URLSearchParams(location.hash.slice(1));
-        const token =
-          params.get("host") || sessionStorage.getItem("nta-host") || "";
-        if (params.get("mute") === "1") {
-          sessionStorage.setItem("nta-mute", "1");
-        }
-        const muted = sessionStorage.getItem("nta-mute") === "1";
-        if (token) {
-          sessionStorage.setItem("nta-host", token);
-          history.replaceState(null, "", location.pathname);
-        }
-        let sound = true;
-        try {
-          sound = localStorage.getItem(interfaceSoundsKey) !== "off";
-        } catch {
-          sound = true;
-        }
-        return { token, muted, sound };
-      }),
+    bootstrapHost: Effect.sync(() => {
+      if (typeof window === "undefined") {
+        return { token: "", muted: false, sound: true };
+      }
+      const params = new URLSearchParams(location.hash.slice(1));
+      const token =
+        params.get("host") || sessionStorage.getItem("nta-host") || "";
+      if (params.get("mute") === "1") {
+        sessionStorage.setItem("nta-mute", "1");
+      }
+      const muted = sessionStorage.getItem("nta-mute") === "1";
+      if (token) {
+        sessionStorage.setItem("nta-host", token);
+        history.replaceState(null, "", location.pathname);
+      }
+      let sound = true;
+      try {
+        sound = localStorage.getItem(interfaceSoundsKey) !== "off";
+      } catch {
+        sound = true;
+      }
+      return { token, muted, sound };
+    }),
 
     saveSound: (enabled) =>
       Effect.sync(() => {
@@ -478,12 +474,11 @@ export class HostStorage extends Context.Service<
         }
       }),
 
-    readDarkTheme: () =>
-      Effect.sync(() =>
-        typeof document === "undefined"
-          ? true
-          : document.documentElement.classList.contains("dark"),
-      ),
+    readDarkTheme: Effect.sync(() =>
+      typeof document === "undefined"
+        ? true
+        : document.documentElement.classList.contains("dark"),
+    ),
 
     applyDarkTheme: (dark) =>
       Effect.sync(() => {
@@ -539,7 +534,7 @@ export class ReadThemeCommand extends Command.Service<ReadThemeCommand>()(
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const storage = yield* HostStorage;
-      return () => storage.readDarkTheme();
+      return () => storage.readDarkTheme;
     }),
   );
 }
@@ -626,7 +621,7 @@ export class BootstrapHostCommand extends Command.Service<BootstrapHostCommand>(
       const audio = yield* HostAudio;
       return () =>
         Effect.gen(function* () {
-          const boot = yield* storage.bootstrapHost();
+          const boot = yield* storage.bootstrapHost;
           yield* audio.setSoundEnabled(boot.sound && !boot.muted);
           return boot;
         });
@@ -657,7 +652,7 @@ export class StopAudioCommand extends Command.Service<StopAudioCommand>()(
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const audio = yield* HostAudio;
-      return () => audio.stop();
+      return () => audio.stop;
     }),
   );
 }
@@ -734,7 +729,7 @@ function playPreparedRound(
 
     yield* api
       .startRound(args.token, round.id)
-      .pipe(Effect.tapError(() => audio.stop()));
+      .pipe(Effect.tapError(() => audio.stop));
 
     yield* audio.scheduleStop(ROUND_MS);
   });
@@ -759,7 +754,7 @@ export class ImportMusicCommand extends Command.Service<ImportMusicCommand>()(
       const audio = yield* HostAudio;
       return ({ token, path, asOneArtist, sound }) =>
         Effect.gen(function* () {
-          if (sound) yield* audio.unlockAudio();
+          if (sound) yield* audio.unlockAudio;
           const result = yield* api.importMusic(token, { path, asOneArtist });
           if (result.cancelled) return {};
           const info = yield* api.getHostInfo(token);
@@ -809,8 +804,8 @@ export class ConfigureGameCommand extends Command.Service<ConfigureGameCommand>(
       return ({ token, mode, roundLimit, sound, trackTitles }) =>
         Effect.gen(function* () {
           // Keep user activation synchronous inside the click handler.
-          if (sound && mode === "solo") yield* audio.unlockAudio();
-          if (mode === "solo") yield* audio.attachOrb();
+          if (sound && mode === "solo") yield* audio.unlockAudio;
+          if (mode === "solo") yield* audio.attachOrb;
 
           yield* api.configureGame(token, { mode, roundLimit });
 
@@ -849,8 +844,8 @@ export class StartRoundCommand extends Command.Service<StartRoundCommand>()(
       return ({ token, sound, skip, trackTitles }) =>
         Effect.gen(function* () {
           // Keep user activation synchronous inside the click handler.
-          if (sound) yield* audio.unlockAudio();
-          yield* audio.attachOrb();
+          if (sound) yield* audio.unlockAudio;
+          yield* audio.attachOrb;
           yield* playPreparedRound(api, audio, { token, skip, trackTitles });
           return {};
         });
@@ -873,7 +868,7 @@ export class ResetGameCommand extends Command.Service<ResetGameCommand>()(
       return ({ token }) =>
         Effect.gen(function* () {
           yield* api.resetGame(token);
-          yield* audio.stop();
+          yield* audio.stop;
           const info = yield* api.getHostInfo(token);
           return { info, clearSkipped: true, closeResetModal: true };
         });

@@ -94,8 +94,7 @@ describe("Effect UI components", () => {
       yield* play.expect(Locator.text("0s")).toExist();
     }).pipe(
       Effect.scoped,
-      Effect.provide(TestHost.layer()),
-      Effect.provide(TestClock.layer()),
+      Effect.provide([TestHost.layer(), TestClock.layer()]),
       Effect.runPromise,
     );
   });

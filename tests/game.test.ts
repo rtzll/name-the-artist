@@ -60,7 +60,7 @@ test("authoritative scoring: first answer wins, late answers fail, answers stay 
       const revealed = publicState(revealedSnap);
       expect(revealed.players[0].score).toBe(990);
       expect(revealed.reveal?.timedOut).toBe(true);
-    }).pipe(Effect.provide(GameRoom.layer), Effect.provide(TestClock.layer())),
+    }).pipe(Effect.provide([GameRoom.layer, TestClock.layer()])),
   );
 });
 
@@ -90,7 +90,7 @@ test("solo answers reveal immediately, complete a game and reset the score", asy
       yield* room.reset;
       const cleared = yield* room.snapshot;
       expect(cleared._tag).toBe("Setup");
-    }).pipe(Effect.provide(GameRoom.layer), Effect.provide(TestClock.layer())),
+    }).pipe(Effect.provide([GameRoom.layer, TestClock.layer()])),
   );
 });
 

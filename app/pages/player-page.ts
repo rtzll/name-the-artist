@@ -49,7 +49,7 @@ const PlayerStage = UiSchema.TaggedEnum({
     roomError: Schema.String,
     locked: Schema.String,
     lastRoundId: Schema.String,
-    offset: Schema.Number,
+    offset: Schema.Finite,
   },
   Closed: {},
 });

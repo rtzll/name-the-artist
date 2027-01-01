@@ -334,8 +334,8 @@ export interface GameRoomApi {
   readonly reset: Effect.Effect<GameState>;
 }
 
-export function makeGameRoom(): Effect.Effect<GameRoomApi, never, Scope.Scope> {
-  return Effect.gen(function* () {
+export const makeGameRoom: Effect.Effect<GameRoomApi, never, Scope.Scope> =
+  Effect.gen(function* () {
     const scope = yield* Scope.Scope;
     const stateRef = yield* Ref.make<GameState>(initialGameState);
     const timerRef = yield* Ref.make<Fiber.Fiber<void> | null>(null);
@@ -420,10 +420,9 @@ export function makeGameRoom(): Effect.Effect<GameRoomApi, never, Scope.Scope> {
       }),
     };
   });
-}
 
 export class GameRoom extends Context.Service<GameRoom, GameRoomApi>()(
   "name-the-artist/GameRoom",
 ) {
-  static readonly layer = Layer.effect(GameRoom, makeGameRoom());
+  static readonly layer = Layer.effect(GameRoom, makeGameRoom);
 }

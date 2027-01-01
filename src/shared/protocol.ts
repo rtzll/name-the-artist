@@ -21,14 +21,14 @@ export type Track = typeof Track.Type;
 export const Player = Schema.Struct({
   id: Schema.String,
   name: Schema.String,
-  score: Schema.Number,
+  score: Schema.Finite,
 });
 export type Player = typeof Player.Type;
 
 export const PublicPlayer = Schema.Struct({
   id: Schema.String,
   name: Schema.String,
-  score: Schema.Number,
+  score: Schema.Finite,
   answered: Schema.Boolean,
 });
 export type PublicPlayer = typeof PublicPlayer.Type;
@@ -50,8 +50,8 @@ export type PublicRound = typeof PublicRound.Type;
 
 export const RoundAnswer = Schema.Struct({
   option: Schema.String,
-  points: Schema.Number,
-  elapsedMs: Schema.Number,
+  points: Schema.Finite,
+  elapsedMs: Schema.Finite,
 });
 export type RoundAnswer = typeof RoundAnswer.Type;
 
@@ -66,11 +66,11 @@ export type Reveal = typeof Reveal.Type;
 export const PublicState = Schema.Struct({
   phase: GamePhase,
   mode: Schema.NullOr(GameMode),
-  roundNumber: Schema.Number,
-  roundLimit: Schema.Number,
+  roundNumber: Schema.Finite,
+  roundLimit: Schema.Finite,
   complete: Schema.Boolean,
-  startedAt: Schema.Number,
-  endsAt: Schema.Number,
+  startedAt: Schema.Finite,
+  endsAt: Schema.Finite,
   players: Schema.Array(PublicPlayer),
   round: Schema.NullOr(PublicRound),
   reveal: Schema.NullOr(Reveal),
@@ -79,7 +79,7 @@ export type PublicState = typeof PublicState.Type;
 
 export const RoomState = Schema.Struct({
   ...PublicState.fields,
-  serverNow: Schema.Number,
+  serverNow: Schema.Finite,
   connected: Schema.Array(Schema.String),
 });
 export type RoomState = typeof RoomState.Type;
@@ -94,7 +94,7 @@ export const HostInfo = Schema.Struct({
 export type HostInfo = typeof HostInfo.Type;
 
 export const ImportResult = Schema.Struct({
-  scanned: Schema.Number,
+  scanned: Schema.Finite,
   errors: Schema.Array(Schema.String),
   tracks: Schema.Array(Track),
   cancelled: Schema.optional(Schema.Boolean),
@@ -163,7 +163,7 @@ export const StartRoundRequest = Schema.Struct({
 export const ClientWsMessage = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("ping"),
-    sentAt: Schema.Number,
+    sentAt: Schema.Finite,
   }),
   Schema.Struct({
     type: Schema.Literal("answer"),
@@ -188,8 +188,8 @@ export const ServerWsMessage = Schema.Union([
   }),
   Schema.Struct({
     type: Schema.Literal("pong"),
-    sentAt: Schema.Number,
-    serverNow: Schema.Number,
+    sentAt: Schema.Finite,
+    serverNow: Schema.Finite,
   }),
 ]);
 export type ServerWsMessage = typeof ServerWsMessage.Type;
@@ -198,36 +198,39 @@ export type ServerWsMessage = typeof ServerWsMessage.Type;
 // Typed domain errors
 // ---------------------------------------------------------------------------
 
-export class HttpError extends Schema.TaggedError<HttpError>()("HttpError", {
-  status: Schema.Number,
+export class HttpError extends Schema.TaggedError<
+  HttpError,
+  { readonly brand: unique symbol }
+>()("HttpError", {
+  status: Schema.Finite,
   message: Schema.String,
 }) {}
 
-export class HostApiError extends Schema.TaggedError<HostApiError>()(
-  "HostApiError",
-  {
-    operation: Schema.String,
-    stage: Schema.Literals(["request", "response", "http"]),
-    status: Schema.optional(Schema.Number),
-    message: Schema.String,
-  },
-) {}
+export class HostApiError extends Schema.TaggedError<
+  HostApiError,
+  { readonly brand: unique symbol }
+>()("HostApiError", {
+  operation: Schema.String,
+  stage: Schema.Literals(["request", "response", "http"]),
+  status: Schema.optional(Schema.Finite),
+  message: Schema.String,
+}) {}
 
-export class AudioPlaybackError extends Schema.TaggedError<AudioPlaybackError>()(
-  "AudioPlaybackError",
-  {
-    trackId: Schema.String,
-    stage: Schema.Literals(["load", "seek", "play"]),
-    message: Schema.String,
-  },
-) {}
+export class AudioPlaybackError extends Schema.TaggedError<
+  AudioPlaybackError,
+  { readonly brand: unique symbol }
+>()("AudioPlaybackError", {
+  trackId: Schema.String,
+  stage: Schema.Literals(["load", "seek", "play"]),
+  message: Schema.String,
+}) {}
 
-export class JoinRoomError extends Schema.TaggedError<JoinRoomError>()(
-  "JoinRoomError",
-  {
-    message: Schema.String,
-  },
-) {}
+export class JoinRoomError extends Schema.TaggedError<
+  JoinRoomError,
+  { readonly brand: unique symbol }
+>()("JoinRoomError", {
+  message: Schema.String,
+}) {}
 
 export const ClientError = Schema.Union([
   HostApiError,
@@ -236,10 +239,10 @@ export const ClientError = Schema.Union([
 ]);
 export type ClientError = typeof ClientError.Type;
 
-export class LibraryError extends Schema.TaggedError<LibraryError>()(
-  "LibraryError",
-  {
-    operation: Schema.String,
-    reason: Schema.String,
-  },
-) {}
+export class LibraryError extends Schema.TaggedError<
+  LibraryError,
+  { readonly brand: unique symbol }
+>()("LibraryError", {
+  operation: Schema.String,
+  reason: Schema.String,
+}) {}

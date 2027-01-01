@@ -24,10 +24,10 @@ export const RoomEvent = UiSchema.TaggedEnum({
   Connected: {},
   Disconnected: {},
   Closed: {},
-  StateReceived: { state: RoomState, offset: Schema.Number },
+  StateReceived: { state: RoomState, offset: Schema.Finite },
   AnswerLocked: { option: Schema.String },
   RoomError: { error: Schema.String },
-  ClockSynced: { offset: Schema.Number, rtt: Schema.Number },
+  ClockSynced: { offset: Schema.Finite, rtt: Schema.Finite },
 });
 export type RoomEvent = typeof RoomEvent.Type;
 
@@ -79,6 +79,7 @@ export class RoomClient extends Context.Service<RoomClient, RoomClientService>()
             Effect.gen(function* () {
               if (typeof WebSocket === "undefined") return;
               const scope = yield* Scope.Scope;
+              const services = yield* Effect.context<never>();
 
               const runSession = Effect.scoped(
                 Effect.gen(function* () {
@@ -126,7 +127,7 @@ export class RoomClient extends Context.Service<RoomClient, RoomClientService>()
 
                   ws.onopen = () => {
                     Queue.offerUnsafe(queue, RoomEvent.Connected());
-                    Effect.runFork(startPingLoop);
+                    Effect.runForkWith(services)(startPingLoop);
                   };
 
                   ws.onmessage = (event) => {

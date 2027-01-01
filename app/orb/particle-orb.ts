@@ -123,8 +123,8 @@ export const ParticleOrbMount = Mount.make(
   {
     args: {
       playing: Schema.Boolean,
-      endsAt: Schema.Number,
-      offset: Schema.Number,
+      endsAt: Schema.Finite,
+      offset: Schema.Finite,
     },
   },
   (frame: HTMLDivElement, initialArgs, changes) =>
