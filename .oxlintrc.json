@@ -1,0 +1,38 @@
+{
+  "$schema": "./node_modules/@effect/tsgo/oxlint-schema.json",
+  "extends": ["./node_modules/@effect/tsgo/oxlint-presets/strict.json"],
+  "ignorePatterns": [".hutch/", "artifacts/", "build/", "desktop-build/", "dist/"],
+  "options": { "reportUnusedDisableDirectives": "error" },
+  "rules": {
+    // effect/ui is experimental and the version is pinned.
+    "effecttsgo/experimental-api-usage": "off",
+    "effecttsgo/unstable-api-usage": "off",
+    // Off by default upstream.
+    "effecttsgo/any-unknown-in-error-context": "error",
+    "effecttsgo/crypto-random-uuid-in-effect": "error",
+    "effecttsgo/effect-try-without-catch": "error",
+    "effecttsgo/global-console-in-effect": "error",
+    "effecttsgo/global-date-in-effect": "error",
+    "effecttsgo/global-fetch-in-effect": "error",
+    "effecttsgo/global-json-in-effect": "error",
+    "effecttsgo/global-random-in-effect": "error",
+    "effecttsgo/global-timers-in-effect": "error"
+  },
+  "overrides": [
+    {
+      // Tests and scripts can use platform globals directly.
+      "files": ["**/*.test.ts", "tests/**", "scripts/**"],
+      "rules": {
+        "effecttsgo/crypto-random-uuid-in-effect": "off",
+        "effecttsgo/global-console-in-effect": "off",
+        "effecttsgo/global-date-in-effect": "off",
+        "effecttsgo/global-fetch-in-effect": "off",
+        "effecttsgo/global-json-in-effect": "off",
+        "effecttsgo/global-random-in-effect": "off",
+        "effecttsgo/global-timers-in-effect": "off",
+        // expect(mock.method) passes a mock, which never reads `this`.
+        "typescript/unbound-method": "off"
+      }
+    }
+  ]
+}

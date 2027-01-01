@@ -15,6 +15,7 @@
     "dev:hmr": "bun run dev",
     "dev:bundled": "bun run build && bun run start",
     "test": "bun test tests",
+    "lint": "effect-tsgo oxlint --type-aware --deny-warnings .",
     "typecheck": "tsc --noEmit",
     "fixtures": "bun scripts/fixtures.ts",
     "serve:browser": "bun src/host/browser.ts"
