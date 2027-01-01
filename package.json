@@ -22,7 +22,7 @@
   "dependencies": {
     "@fontsource-variable/inter": "6.0.0",
     "cuelume": "0.2.10",
-    "effect": "4.2.2",
+    "effect": "4.2.3",
     "qrcode-generator": "2.0.4"
   },
   "devDependencies": {
