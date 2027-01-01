@@ -47,6 +47,7 @@ To run the CI checks after installing dependencies, prepare the Electrobun devki
 
 ```sh
 bun run prepare:desktop
+bun run lint
 bun run typecheck
 bun test tests
 bun run build
