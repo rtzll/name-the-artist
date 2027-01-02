@@ -293,7 +293,7 @@ export function Standings<M>(
             children: [
               TableCell(
                 h,
-                index > 0 && players[index - 1].score === player.score
+                players[index - 1]?.score === player.score
                   ? "–"
                   : String(index + 1),
                 "w-8 text-muted-foreground tabular-nums",

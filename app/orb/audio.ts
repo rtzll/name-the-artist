@@ -57,7 +57,7 @@ export function readLevels(): Levels | null {
     const from = Math.max(1, Math.floor((low / nyquist) * bins.length));
     const to = Math.min(bins.length, Math.ceil((high / nyquist) * bins.length));
     let sum = 0;
-    for (let i = from; i < to; i++) sum += bins[i];
+    for (let i = from; i < to; i++) sum += bins[i] ?? 0;
     return sum / ((to - from) * 255);
   };
   return { bass: band(30, 140), mid: band(250, 3000), high: band(5000, 14000) };

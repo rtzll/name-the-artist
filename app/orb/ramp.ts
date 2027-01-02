@@ -13,7 +13,9 @@ const toSrgb = (c: number) =>
   c <= 0.0031308 ? 12.92 * c : 1.055 * Math.pow(c, 1 / 2.4) - 0.055;
 
 function oklab(color: Rgb): Rgb {
-  const [r, g, b] = color.map(toLinear);
+  const r = toLinear(color[0]);
+  const g = toLinear(color[1]);
+  const b = toLinear(color[2]);
   const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
   const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
   const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
@@ -48,9 +50,9 @@ const fromLch = ([L, C, h]: Rgb): Rgb => [
 
 // Cool for the first half of the round, then it heats up. "warm" sends the hue
 // up through violet and pink; the short way from blue to orange goes grey.
+const firstColor = toLch(oklab(hex("#4cd6ff")));
 const stops: [number, Rgb, "warm"?][] = (
   [
-    [0, "#4cd6ff"],
     [0.48, "#4cb4ff"],
     [0.68, "#ff9a3a", "warm"],
     [0.86, "#ff5a2a"],
@@ -61,10 +63,14 @@ const stops: [number, Rgb, "warm"?][] = (
 /** The orb's colour for a round that is `progress` (0 to 1) of the way through. */
 export function orbColor(progress: number): Rgb {
   const p = Math.min(1, Math.max(0, progress));
-  for (let i = 1; i < stops.length; i++) {
-    const [end, to, path] = stops[i];
-    if (p > end) continue;
-    const [start, from] = stops[i - 1];
+  let start = 0;
+  let from = firstColor;
+  for (const [end, to, path] of stops) {
+    if (p > end) {
+      start = end;
+      from = to;
+      continue;
+    }
     const k = (p - start) / (end - start);
     let hue = to[2] - from[2];
     if (path === "warm") while (hue < 0) hue += 360;
@@ -78,7 +84,7 @@ export function orbColor(progress: number): Rgb {
       ]),
     );
   }
-  return fromOklab(fromLch(stops[stops.length - 1][1]));
+  return fromOklab(fromLch(from));
 }
 
 /**

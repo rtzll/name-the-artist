@@ -1,6 +1,7 @@
 import { test, expect, spyOn } from "bun:test";
 import { Effect } from "effect";
 import { TestClock } from "effect/testing";
+import { ok } from "node:assert/strict";
 import {
   mkdtemp,
   mkdir,
@@ -40,10 +41,10 @@ test("authoritative scoring: first answer wins, late answers fail, answers stay 
       expect(playing._tag).toBe("Playing");
       if (playing._tag !== "Playing") return;
       expect(playing.endsAt).toBe(21_000);
-      expect(playing.answers.a.points).toBe(990);
-      expect(playing.answers.d.points).toBe(800);
-      expect(playing.answers.a.option).toBe("Amber");
-      expect(playing.answers.b.points).toBe(0);
+      expect(playing.answers.a?.points).toBe(990);
+      expect(playing.answers.d?.points).toBe(800);
+      expect(playing.answers.a?.option).toBe("Amber");
+      expect(playing.answers.b?.points).toBe(0);
       expect(playing.answers.c).toBeUndefined();
 
       const view = publicState(playing);
@@ -58,7 +59,7 @@ test("authoritative scoring: first answer wins, late answers fail, answers stay 
       const revealedSnap = yield* room.snapshot;
       expect(revealedSnap._tag).toBe("Reveal");
       const revealed = publicState(revealedSnap);
-      expect(revealed.players[0].score).toBe(990);
+      expect(revealed.players[0]?.score).toBe(990);
       expect(revealed.reveal?.timedOut).toBe(true);
     }).pipe(Effect.provide([GameRoom.layer, TestClock.layer()])),
   );
@@ -78,7 +79,7 @@ test("solo answers reveal immediately, complete a game and reset the score", asy
       const revealed = publicState(result);
       expect(revealed.complete).toBe(true);
       expect(revealed.reveal?.timedOut).toBe(false);
-      expect(result.players[SOLO_ID].score).toBe(990);
+      expect(result.players[SOLO_ID]?.score).toBe(990);
 
       yield* room.start({ ...round, id: "r2", trackId: "t2" }, 3000);
       const afterBlockedStart = yield* room.snapshot;
@@ -107,6 +108,7 @@ test("library indexes original nested paths, ignores symlinks, deduplicates and 
     lib = new Library(join(root, "db"));
     await lib.import([collection], true);
     const initial = lib.all()[0];
+    ok(initial);
     expect(initial.artist).toBe("Collection");
     await lib.import([collection]);
     expect(lib.all()).toHaveLength(1);
@@ -114,7 +116,7 @@ test("library indexes original nested paths, ignores symlinks, deduplicates and 
     expect(initial.path).toBe(await realpath(join(album, "song.mp3")));
     await lib.import([join(collection, "Artist A")], true);
     expect(lib.all()).toHaveLength(1);
-    expect(lib.all()[0].artist).toBe("Artist A");
+    expect(lib.all()[0]?.artist).toBe("Artist A");
     lib.close();
     lib = new Library(join(root, "db"));
     expect(lib.all()).toHaveLength(1);
@@ -166,6 +168,7 @@ test("HTTP and real WebSocket clients: join, answer, reconnect; audio and librar
     }
     await host.library.import([join(root, "Music")]);
     const track = host.library.all()[0];
+    ok(track);
     expect((await fetch(base + "/api/host")).status).toBe(403);
     expect((await fetch(base + "/api/audio/" + track.id)).status).toBe(403);
     const range = await fetch(base + "/api/audio/" + track.id, {
@@ -301,6 +304,7 @@ test("round selection gives artists equal odds and allows consecutive tracks by 
     }
     await host.library.import([music]);
     const [firstAmber, skippedAmber, lastAmber, moss] = host.library.all();
+    ok(firstAmber && skippedAmber && lastAmber && moss);
     expect((await post("game", { mode: "solo", roundLimit: 5 })).status).toBe(
       200,
     );
