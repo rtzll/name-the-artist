@@ -1,9 +1,27 @@
 {
   "$schema": "./node_modules/@effect/tsgo/oxlint-schema.json",
   "extends": ["./node_modules/@effect/tsgo/oxlint-presets/strict.json"],
+  "plugins": ["unicorn", "typescript", "oxc", "effecttsgo", "import"],
   "ignorePatterns": [".hutch/", "artifacts/", "build/", "desktop-build/", "dist/"],
   "options": { "reportUnusedDisableDirectives": "error" },
   "rules": {
+    "typescript/no-explicit-any": "error",
+    "typescript/no-unsafe-assignment": "error",
+    "typescript/no-unsafe-argument": "error",
+    "typescript/no-unsafe-call": "error",
+    "typescript/no-unsafe-member-access": "error",
+    "typescript/no-unsafe-return": "error",
+    "typescript/no-misused-promises": "error",
+    "typescript/switch-exhaustiveness-check": ["error", { "considerDefaultExhaustiveForUnions": true }],
+    "typescript/consistent-type-imports": "error",
+    "eqeqeq": "error",
+    "typescript/only-throw-error": "error",
+    "typescript/prefer-promise-reject-errors": "error",
+    "typescript/ban-ts-comment": "error",
+    "import/no-cycle": "error",
+    // Keep the import plugin's other correctness defaults inactive.
+    "import/default": "off",
+    "import/namespace": "off",
     // effect/ui is experimental and the version is pinned.
     "effecttsgo/experimental-api-usage": "off",
     "effecttsgo/unstable-api-usage": "off",
@@ -19,6 +37,17 @@
     "effecttsgo/global-timers-in-effect": "error"
   },
   "overrides": [
+    {
+      "files": ["**/*.test.ts", "tests/**"],
+      "rules": {
+        "typescript/no-explicit-any": "off",
+        "typescript/no-unsafe-assignment": "off",
+        "typescript/no-unsafe-argument": "off",
+        "typescript/no-unsafe-call": "off",
+        "typescript/no-unsafe-member-access": "off",
+        "typescript/no-unsafe-return": "off"
+      }
+    },
     {
       // Tests and scripts can use platform globals directly.
       "files": ["**/*.test.ts", "tests/**", "scripts/**"],
