@@ -19,7 +19,7 @@ import {
   TableRow,
 } from "../ui/primitives";
 
-export function Sleeve<M, C extends View.Input<M, any>>(
+export function Sleeve<M, C extends View.Input<M, unknown>>(
   h: Html.H<M>,
   options: {
     readonly compact?: boolean;

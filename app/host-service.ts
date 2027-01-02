@@ -21,7 +21,7 @@ import {
 import { ROUND_MS } from "../src/shared/game";
 import {
   AudioPlaybackError,
-  ClientError,
+  type ClientError,
   GameMode,
   HostApiError,
   HostInfo,

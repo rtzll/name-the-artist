@@ -52,7 +52,7 @@ const buttonSizeClasses: Record<ButtonSize, string> = {
   icon: "h-9 w-9 p-0",
 };
 
-export function Button<M, C extends View.Input<M, any>>(
+export function Button<M, C extends View.Input<M, unknown>>(
   h: Html.H<M>,
   options: {
     readonly key?: string;
@@ -174,7 +174,7 @@ const badgeColors = {
   emerald: "#10b981",
 } as const;
 
-export function Badge<M, C extends View.Input<M, any>>(
+export function Badge<M, C extends View.Input<M, unknown>>(
   h: Html.H<M>,
   options: {
     readonly color?: keyof typeof badgeColors;
@@ -221,7 +221,7 @@ export function Badge<M, C extends View.Input<M, any>>(
     );
 }
 
-export function Card<M, C extends View.Input<M, any>>(
+export function Card<M, C extends View.Input<M, unknown>>(
   h: Html.H<M>,
   options: {
     readonly className?: string;
@@ -238,7 +238,7 @@ export function Card<M, C extends View.Input<M, any>>(
     .children(options.children);
 }
 
-export function CardHeader<M, C extends View.Input<M, any>>(
+export function CardHeader<M, C extends View.Input<M, unknown>>(
   h: Html.H<M>,
   children: C,
   className?: string,
@@ -249,7 +249,7 @@ export function CardHeader<M, C extends View.Input<M, any>>(
     .children(children);
 }
 
-export function CardTitle<M, C extends View.Input<M, any>>(
+export function CardTitle<M, C extends View.Input<M, unknown>>(
   h: Html.H<M>,
   children: C,
   options?: { readonly className?: string; readonly attrs?: Record<string, string | undefined> },
@@ -265,7 +265,7 @@ export function CardTitle<M, C extends View.Input<M, any>>(
     .children(children);
 }
 
-export function CardDescription<M, C extends View.Input<M, any>>(
+export function CardDescription<M, C extends View.Input<M, unknown>>(
   h: Html.H<M>,
   children: C,
   className?: string,
@@ -276,7 +276,7 @@ export function CardDescription<M, C extends View.Input<M, any>>(
     .children(children);
 }
 
-export function CardContent<M, C extends View.Input<M, any>>(
+export function CardContent<M, C extends View.Input<M, unknown>>(
   h: Html.H<M>,
   children: C,
   options?: { readonly className?: string; readonly attrs?: Record<string, string | undefined> },
@@ -287,7 +287,7 @@ export function CardContent<M, C extends View.Input<M, any>>(
     .children(children);
 }
 
-export function CardFooter<M, C extends View.Input<M, any>>(
+export function CardFooter<M, C extends View.Input<M, unknown>>(
   h: Html.H<M>,
   children: C,
   className?: string,
@@ -304,7 +304,7 @@ const bannerTone: Record<"info" | "error" | "success", string> = {
   error: "var(--destructive)",
 };
 
-export function Notice<M, C extends View.Input<M, any>>(
+export function Notice<M, C extends View.Input<M, unknown>>(
   h: Html.H<M>,
   options: {
     readonly status?: "info" | "error" | "success";
@@ -384,11 +384,11 @@ export function Notice<M, C extends View.Input<M, any>>(
     );
 }
 
-export function Field<M, C extends View.Input<M, any>>(h: Html.H<M>, children: C) {
+export function Field<M, C extends View.Input<M, unknown>>(h: Html.H<M>, children: C) {
   return h.div.class("grid gap-1.5").children(children);
 }
 
-export function FieldLabel<M, C extends View.Input<M, any>>(
+export function FieldLabel<M, C extends View.Input<M, unknown>>(
   h: Html.H<M>,
   htmlFor: string,
   children: C,
@@ -399,7 +399,7 @@ export function FieldLabel<M, C extends View.Input<M, any>>(
     .children(children);
 }
 
-export function FieldDescription<M, C extends View.Input<M, any>>(h: Html.H<M>, children: C) {
+export function FieldDescription<M, C extends View.Input<M, unknown>>(h: Html.H<M>, children: C) {
   return h.p.class("text-caption text-muted-foreground").children(children);
 }
 
@@ -492,7 +492,7 @@ export function SwitchControl<M>(
   );
 }
 
-export function Table<M, C extends View.Input<M, any>>(
+export function Table<M, C extends View.Input<M, unknown>>(
   h: Html.H<M>,
   options: {
     readonly ariaLabel: string;
@@ -509,7 +509,7 @@ export function Table<M, C extends View.Input<M, any>>(
     .children(options.children);
 }
 
-export function TableHeader<M, C extends View.Input<M, any>>(
+export function TableHeader<M, C extends View.Input<M, unknown>>(
   h: Html.H<M>,
   children: C,
   className?: string,
@@ -517,7 +517,7 @@ export function TableHeader<M, C extends View.Input<M, any>>(
   return h.thead.class(className).children(children);
 }
 
-export function TableBody<M, C extends View.Input<M, any>>(
+export function TableBody<M, C extends View.Input<M, unknown>>(
   h: Html.H<M>,
   children: C,
   className?: string,
@@ -525,7 +525,7 @@ export function TableBody<M, C extends View.Input<M, any>>(
   return h.tbody.class(className).children(children);
 }
 
-export function TableRow<M, C extends View.Input<M, any>>(
+export function TableRow<M, C extends View.Input<M, unknown>>(
   h: Html.H<M>,
   options: {
     readonly key?: string;
@@ -549,7 +549,7 @@ export function TableRow<M, C extends View.Input<M, any>>(
   return row.children(options.children);
 }
 
-export function TableHead<M, C extends View.Input<M, any>>(
+export function TableHead<M, C extends View.Input<M, unknown>>(
   h: Html.H<M>,
   children: C,
   className?: string,
@@ -559,7 +559,7 @@ export function TableHead<M, C extends View.Input<M, any>>(
     .children(children);
 }
 
-export function TableCell<M, C extends View.Input<M, any>>(
+export function TableCell<M, C extends View.Input<M, unknown>>(
   h: Html.H<M>,
   children: C,
   className?: string,

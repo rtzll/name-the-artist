@@ -1,3 +1,9 @@
+function hasClosest(
+  target: EventTarget,
+): target is EventTarget & { closest(selector: string): unknown } {
+  return "closest" in target && typeof target.closest === "function";
+}
+
 export function handleNextRoundKey(
   event: KeyboardEvent,
   button: HTMLButtonElement | null,
@@ -19,8 +25,7 @@ export function handleNextRoundKey(
   if (
     target !== button &&
     target &&
-    "closest" in target &&
-    typeof target.closest === "function" &&
+    hasClosest(target) &&
     target.closest(
       "button, a[href], input, select, textarea, summary, [contenteditable], [tabindex], [role='dialog'], [role='alertdialog']",
     )
